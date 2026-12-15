@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CHICKUROLL Admin Dashboard</title>
+  <style>
+    :root { --bg: #f1f5f9; --card: #ffffff; --text: #0f172a; --muted: #64748b; --primary: #13203b; --accent: #c2410c; --border: #cbd5e1; --ok: #15803d; --err: #b91c1c; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    header { background: var(--primary); color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 1.2rem; }
+    .container { max-width: 1200px; margin: 20px auto; padding: 0 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .stat-box { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+    .stat-box .val { font-size: 1.35rem; font-weight: 700; color: var(--primary); }
+    .muted { color: var(--muted); font-size: 0.85rem; }
+    input, select, button { font: inherit; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border); }
+    button { background: var(--primary); color: #fff; border: none; cursor: pointer; font-weight: 600; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.ok { background: var(--ok); }
+    button.danger { background: var(--err); }
+    button.secondary { background: #475569; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .status-msg { padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; display: none; }
+    .status-msg.ok { display: block; background: #dcfce7; color: var(--ok); }
+    .status-msg.err { display: block; background: #fee2e2; color: var(--err); }
+    .row-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>CHICKUROLL Admin Dashboard</h1>
+    <div id="admin-actor" class="muted" style="color:#cbd5e1;">Not authenticated</div>
+  </header>
+
+  <div class="container">
+    <div id="admin-msg" class="status-msg"></div>
+
+    <div id="auth-gate" class="card">
+      <h3 style="margin-top:0;">Administrator Sign-In</h3>
+      <p class="muted">Server-side authorization is required. Enter your administrator access token (or sign in via authorized Google Workspace account if enabled).</p>
+      <div class="row-form">
+        <input type="password" id="admin-token-input" placeholder="Administrator Access Token" style="min-width:280px;">
+        <button type="button" id="login-btn">Verify Access</button>
+      </div>
+    </div>
+
+    <div id="dashboard-content" style="display:none;">
+      <div class="row-form">
+        <button type="button" id="refresh-all-btn">Refresh Dashboard</button>
+        <button type="button" id="expire-orders-btn" class="secondary">Expire Overdue Orders</button>
+        <button type="button" id="logout-btn" class="danger">Lock Session</button>
+      </div>
+
+      <div class="stats" id="analytics-stats"></div>
+
+      <div class="card">
+        <h3 style="margin-top:0;">Pending QRIS Payments (Manual Verification)</h3>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Payment ID</th>
+                <th>Order</th>
+                <th>Customer</th>
+                <th>Amount</th>
+                <th>Reference</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="pending-payments-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0;">Orders</h3>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Order Number</th>
+                <th>Customer</th>
+                <th>Total</th>
+                <th>Order Status</th>
+                <th>Payment Status</th>
+                <th>Update Status</th>
+              </tr>
+            </thead>
+            <tbody id="orders-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0;">Products & Inventory</h3>
+        <form id="create-product-form" class="row-form">
+          <input type="text" id="prod-sku" placeholder="SKU (e.g. CR-ORI)" required>
+          <input type="text" id="prod-name" placeholder="Product Name" required>
+          <input type="text" id="prod-cat" placeholder="Category" required>
+          <input type="number" id="prod-price" placeholder="Price (Rp)" min="0" required>
+          <input type="number" id="prod-stock" placeholder="Initial Stock" min="0" required>
+          <button type="submit">Add Product</button>
+        </form>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>SKU</th>
+                <th>Name</th>
+                <th>Category</th>
+                <th>Price</th>
+                <th>Stock</th>
+                <th>Active</th>
+                <th>Stock Adjustment</th>
+              </tr>
+            </thead>
+            <tbody id="products-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var authContext = { adminToken: '' };
+
+      function formatRp(num) {
+        return 'Rp ' + (Number(num) || 0).toLocaleString('id-ID');
+      }
+
+      function showMsg(text, isErr) {
+        var el = document.getElementById('admin-msg');
+        el.textContent = text;
+        el.className = 'status-msg ' + (isErr ? 'err' : 'ok');
+      }
+
+      function clearEl(el) {
+        while (el.firstChild) el.removeChild(el.firstChild);
+      }
+
+      function runAdminGas(fnName) {
+        var args = [authContext].concat(Array.prototype.slice.call(arguments, 1));
+        return new Promise(function (resolve, reject) {
+          var runner = google.script.run
+            .withSuccessHandler(function (res) {
+              if (res && res.success) {
+                resolve(res.data);
+              } else {
+                var msg = (res && res.error && res.error.message) ? res.error.message : 'Admin request failed.';
+                reject(new Error(msg));
+              }
+            })
+            .withFailureHandler(function (err) {
+              reject(new Error(err && err.message ? err.message : 'Server communication error.'));
+            });
+          runner[fnName].apply(runner, args);
+        });
+      }
+
+      function renderAnalytics(a) {
+        var box = document.getElementById('analytics-stats');
+        clearEl(box);
+        var items = [
+          { label: 'Total Orders', val: a.totalOrders },
+          { label: 'Pending Orders', val: a.pendingOrders },
+          { label: 'Pending Payments', val: a.pendingPaymentCount },
+          { label: 'Verified Revenue', val: formatRp(a.totalVerifiedRevenue) },
+          { label: "Today's Revenue", val: formatRp(a.todayVerifiedRevenue) },
+          { label: 'Products Sold', val: a.totalProductsSold }
+        ];
+        items.forEach(function (it) {
+          var div = document.createElement('div');
+          div.className = 'stat-box';
+          var lbl = document.createElement('div');
+          lbl.className = 'muted';
+          lbl.textContent = it.label;
+          var val = document.createElement('div');
+          val.className = 'val';
+          val.textContent = String(it.val);
+          div.appendChild(lbl);
+          div.appendChild(val);
+          box.appendChild(div);
+        });
+      }
+
+      function renderPendingPayments(list) {
+        var tbody = document.getElementById('pending-payments-body');
+        clearEl(tbody);
+        if (!list || list.length === 0) {
+          var tr = document.createElement('tr');
+          var td = document.createElement('td');
+          td.colSpan = 6;
+          td.className = 'muted';
+          td.textContent = 'No payments awaiting verification.';
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          return;
+        }
+        list.forEach(function (p) {
+          var tr = document.createElement('tr');
+          [p.payment_id, p.order_number, p.customer_name, formatRp(p.amount), p.payment_reference || '-'].forEach(function (txt) {
+            var td = document.createElement('td');
+            td.textContent = String(txt);
+            tr.appendChild(td);
+          });
+          var actTd = document.createElement('td');
+          var verifyBtn = document.createElement('button');
+          verifyBtn.type = 'button';
+          verifyBtn.className = 'ok';
+          verifyBtn.textContent = 'Verify';
+          verifyBtn.addEventListener('click', function () {
+            verifyBtn.disabled = true;
+            runAdminGas('adminVerifyPayment', p.payment_id, 'Verified via Admin Dashboard')
+              .then(function () { showMsg('Payment verified.', false); loadDashboard(); })
+              .catch(function (err) { showMsg(err.message, true); verifyBtn.disabled = false; });
+          });
+
+          var rejectBtn = document.createElement('button');
+          rejectBtn.type = 'button';
+          rejectBtn.className = 'danger';
+          rejectBtn.style.marginLeft = '6px';
+          rejectBtn.textContent = 'Reject';
+          rejectBtn.addEventListener('click', function () {
+            rejectBtn.disabled = true;
+            runAdminGas('adminRejectPayment', p.payment_id, 'Rejected via Admin Dashboard')
+              .then(function () { showMsg('Payment rejected.', false); loadDashboard(); })
+              .catch(function (err) { showMsg(err.message, true); rejectBtn.disabled = false; });
+          });
+
+          actTd.appendChild(verifyBtn);
+          actTd.appendChild(rejectBtn);
+          tr.appendChild(actTd);
+          tbody.appendChild(tr);
+        });
+      }
+
+      function renderOrders(pageData) {
+        var tbody = document.getElementById('orders-body');
+        clearEl(tbody);
+        var list = (pageData && pageData.items) ? pageData.items : [];
+        if (list.length === 0) {
+          var tr = document.createElement('tr');
+          var td = document.createElement('td');
+          td.colSpan = 6;
+          td.className = 'muted';
+          td.textContent = 'No orders found.';
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          return;
+        }
+        list.forEach(function (o) {
+          var tr = document.createElement('tr');
+          [o.order_number, o.customer_name + ' (' + o.customer_phone + ')', formatRp(o.total), o.order_status, o.payment_status].forEach(function (txt) {
+            var td = document.createElement('td');
+            td.textContent = String(txt);
+            tr.appendChild(td);
+          });
+          var tdAct = document.createElement('td');
+          var sel = document.createElement('select');
+          ['CONFIRMED', 'PROCESSING', 'READY', 'COMPLETED', 'CANCELLED'].forEach(function (st) {
+            var opt = document.createElement('option');
+            opt.value = st;
+            opt.textContent = st;
+            sel.appendChild(opt);
+          });
+          var updBtn = document.createElement('button');
+          updBtn.type = 'button';
+          updBtn.style.marginLeft = '6px';
+          updBtn.textContent = 'Set';
+          updBtn.addEventListener('click', function () {
+            updBtn.disabled = true;
+            runAdminGas('adminUpdateOrderStatus', o.order_id, sel.value)
+              .then(function () { showMsg('Order updated.', false); loadDashboard(); })
+              .catch(function (err) { showMsg(err.message, true); updBtn.disabled = false; });
+          });
+          tdAct.appendChild(sel);
+          tdAct.appendChild(updBtn);
+          tr.appendChild(tdAct);
+          tbody.appendChild(tr);
+        });
+      }
+
+      function renderProducts(list) {
+        var tbody = document.getElementById('products-body');
+        clearEl(tbody);
+        if (!list || list.length === 0) {
+          var tr = document.createElement('tr');
+          var td = document.createElement('td');
+          td.colSpan = 7;
+          td.className = 'muted';
+          td.textContent = 'No products found.';
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+          return;
+        }
+        list.forEach(function (p) {
+          var tr = document.createElement('tr');
+          [p.sku, p.name, p.category, formatRp(p.price), p.stock].forEach(function (txt) {
+            var td = document.createElement('td');
+            td.textContent = String(txt);
+            tr.appendChild(td);
+          });
+
+          var tdActive = document.createElement('td');
+          var togBtn = document.createElement('button');
+          togBtn.type = 'button';
+          togBtn.className = p.is_active ? 'ok' : 'secondary';
+          togBtn.textContent = p.is_active ? 'Active' : 'Inactive';
+          togBtn.addEventListener('click', function () {
+            togBtn.disabled = true;
+            runAdminGas('adminSetProductActive', p.product_id, !p.is_active)
+              .then(function () { showMsg('Product status updated.', false); loadDashboard(); })
+              .catch(function (err) { showMsg(err.message, true); togBtn.disabled = false; });
+          });
+          tdActive.appendChild(togBtn);
+          tr.appendChild(tdActive);
+
+          var tdStock = document.createElement('td');
+          var qtyIn = document.createElement('input');
+          qtyIn.type = 'number';
+          qtyIn.min = '1';
+          qtyIn.value = '1';
+          qtyIn.style.width = '70px';
+          var inBtn = document.createElement('button');
+          inBtn.type = 'button';
+          inBtn.textContent = '+In';
+          inBtn.style.marginLeft = '4px';
+          inBtn.addEventListener('click', function () {
+            inBtn.disabled = true;
+            runAdminGas('adminAdjustStock', {
+              product_id: p.product_id,
+              movement_type: 'STOCK_IN',
+              quantity: parseInt(qtyIn.value, 10) || 1,
+              note: 'Manual stock in'
+            }).then(function () { showMsg('Stock added.', false); loadDashboard(); })
+              .catch(function (err) { showMsg(err.message, true); inBtn.disabled = false; });
+          });
+          tdStock.appendChild(qtyIn);
+          tdStock.appendChild(inBtn);
+          tr.appendChild(tdStock);
+
+          tbody.appendChild(tr);
+        });
+      }
+
+      function loadDashboard() {
+        Promise.all([
+          runAdminGas('adminGetSalesAnalytics'),
+          runAdminGas('adminListPendingPayments'),
+          runAdminGas('adminListOrders', { page: 1, pageSize: 50 }),
+          runAdminGas('adminListProducts', {})
+        ]).then(function (res) {
+          renderAnalytics(res[0]);
+          renderPendingPayments(res[1]);
+          renderOrders(res[2]);
+          renderProducts(res[3]);
+        }).catch(function (err) {
+          showMsg(err.message, true);
+        });
+      }
+
+      document.getElementById('login-btn').addEventListener('click', function () {
+        authContext.adminToken = document.getElementById('admin-token-input').value.trim();
+        runAdminGas('adminCheckSession')
+          .then(function (res) {
+            document.getElementById('auth-gate').style.display = 'none';
+            document.getElementById('dashboard-content').style.display = 'block';
+            document.getElementById('admin-actor').textContent = 'Signed in: ' + res.actor;
+            showMsg('Administrator session verified.', false);
+            loadDashboard();
+          })
+          .catch(function (err) {
+            showMsg(err.message, true);
+          });
+      });
+
+      document.getElementById('logout-btn').addEventListener('click', function () {
+        authContext.adminToken = '';
+        document.getElementById('admin-token-input').value = '';
+        document.getElementById('dashboard-content').style.display = 'none';
+        document.getElementById('auth-gate').style.display = 'block';
+        document.getElementById('admin-actor').textContent = 'Not authenticated';
+      });
+
+      document.getElementById('refresh-all-btn').addEventListener('click', loadDashboard);
+
+      document.getElementById('expire-orders-btn').addEventListener('click', function () {
+        runAdminGas('adminExpireOverdueOrders')
+          .then(function (res) { showMsg('Expired ' + res.expiredCount + ' overdue order(s).', false); loadDashboard(); })
+          .catch(function (err) { showMsg(err.message, true); });
+      });
+
+      document.getElementById('create-product-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        runAdminGas('adminCreateProduct', {
+          sku: document.getElementById('prod-sku').value.trim(),
+          name: document.getElementById('prod-name').value.trim(),
+          category: document.getElementById('prod-cat').value.trim(),
+          price: parseInt(document.getElementById('prod-price').value, 10),
+          stock: parseInt(document.getElementById('prod-stock').value, 10),
+          is_active: true
+        }).then(function () {
+          showMsg('Product created.', false);
+          document.getElementById('create-product-form').reset();
+          loadDashboard();
+        }).catch(function (err) {
+          showMsg(err.message, true);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

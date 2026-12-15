@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CHICKUROLL Smart Sales</title>
+  <style>
+    :root { --bg: #f8f6f2; --card: #ffffff; --text: #1f2937; --muted: #6b7280; --primary: #c2410c; --primary-dark: #9a3412; --border: #e5e7eb; --ok: #15803d; --err: #b91c1c; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    header { background: #13203b; color: #fff; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    .container { max-width: 1120px; margin: 20px auto; padding: 0 16px; display: grid; grid-template-columns: 2fr 1fr; gap: 20px; }
+    @media (max-width: 820px) { .container { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    .toolbar { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+    input, select, textarea, button { font: inherit; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border); }
+    button { background: var(--primary); color: #fff; border: none; cursor: pointer; font-weight: 600; }
+    button:hover:not(:disabled) { background: var(--primary-dark); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.secondary { background: #4b5563; }
+    button.danger { background: var(--err); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+    .product-card { border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; justify-content: space-between; background: #fff; }
+    .product-card img { width: 100%; height: 140px; object-fit: cover; border-radius: 6px; background: #f3f4f6; margin-bottom: 8px; }
+    .price { font-weight: 700; color: var(--primary); margin: 6px 0; }
+    .muted { color: var(--muted); font-size: 0.9rem; }
+    .status-msg { padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; display: none; }
+    .status-msg.ok { display: block; background: #dcfce7; color: var(--ok); }
+    .status-msg.err { display: block; background: #fee2e2; color: var(--err); }
+    .cart-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+    .qty-ctrl { display: flex; align-items: center; gap: 6px; }
+    .qty-ctrl button { padding: 4px 8px; }
+    .qris-box { text-align: center; border: 1px dashed var(--border); padding: 12px; border-radius: 8px; margin: 12px 0; }
+    .qris-box img { max-width: 220px; height: auto; border-radius: 6px; }
+    .form-group { margin-bottom: 10px; }
+    .form-group label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 4px; }
+    .form-group input, .form-group select, .form-group textarea { width: 100%; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1 id="app-title">CHICKUROLL Smart Sales</h1>
+      <div class="muted" style="color:#cbd5e1;">Japanese Chicken Roll — Order & QRIS Payment</div>
+    </div>
+    <div id="env-badge" class="muted" style="color:#cbd5e1;">Loading...</div>
+  </header>
+
+  <div class="container">
+    <div>
+      <div id="global-msg" class="status-msg"></div>
+
+      <div class="card">
+        <div class="toolbar">
+          <input type="text" id="search-input" placeholder="Search menu..." style="flex:1;">
+          <select id="category-filter">
+            <option value="">All Categories</option>
+          </select>
+          <button type="button" id="refresh-btn" class="secondary">Refresh</button>
+        </div>
+        <div id="catalog-loading" class="muted">Loading catalog...</div>
+        <div id="catalog-empty" class="muted" style="display:none;">No active products available.</div>
+        <div id="catalog-grid" class="grid"></div>
+      </div>
+
+      <div class="card" id="order-tracking-card">
+        <h3 style="margin-top:0;">Track / Confirm Order</h3>
+        <div class="toolbar">
+          <input type="text" id="track-order-number" placeholder="Order Number (e.g. CR-...)">
+          <input type="text" id="track-lookup-token" placeholder="Lookup Token">
+          <button type="button" id="track-btn" class="secondary">Check Status</button>
+        </div>
+        <div id="active-order-panel" style="display:none;"></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h3 style="margin-top:0;">Shopping Cart</h3>
+        <div id="cart-items"></div>
+        <div id="cart-empty" class="muted">Your cart is empty.</div>
+        <div style="margin-top:12px; font-weight:700; display:flex; justify-content:space-between;">
+          <span>Estimated Subtotal</span>
+          <span id="cart-subtotal">Rp 0</span>
+        </div>
+        <button type="button" id="clear-cart-btn" class="secondary" style="margin-top:8px; width:100%;">Clear Cart</button>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0;">Checkout</h3>
+        <form id="checkout-form">
+          <div class="form-group">
+            <label for="cust-name">Name</label>
+            <input type="text" id="cust-name" required maxlength="100" placeholder="Your name">
+          </div>
+          <div class="form-group">
+            <label for="cust-phone">Phone / WhatsApp Number</label>
+            <input type="text" id="cust-phone" required maxlength="20" placeholder="08123456789">
+          </div>
+          <div class="form-group">
+            <label for="order-type">Order Type</label>
+            <select id="order-type">
+              <option value="PICKUP">Pickup</option>
+              <option value="DINE_IN">Dine In</option>
+              <option value="DELIVERY">Delivery</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="order-notes">Notes (optional)</label>
+            <textarea id="order-notes" rows="2" maxlength="300" placeholder="Extra sauce, no chili, etc."></textarea>
+          </div>
+          <button type="submit" id="checkout-btn" style="width:100%;">Place Order</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var CART_KEY = 'chickuroll_cart_v1';
+      var LAST_ORDER_KEY = 'chickuroll_last_order_v1';
+      var catalog = [];
+      var publicConfig = { qrisConfigured: false, qrisImageUrl: '', orderExpirationMinutes: 30 };
+      var cart = loadJson(CART_KEY, []);
+      var isSubmitting = false;
+
+      function loadJson(key, fallback) {
+        try {
+          var raw = localStorage.getItem(key);
+          return raw ? JSON.parse(raw) : fallback;
+        } catch (e) {
+          return fallback;
+        }
+      }
+
+      function saveCart() {
+        try { localStorage.setItem(CART_KEY, JSON.stringify(cart)); } catch (e) {}
+      }
+
+      function formatRp(num) {
+        return 'Rp ' + (Number(num) || 0).toLocaleString('id-ID');
+      }
+
+      function showMsg(text, isErr) {
+        var el = document.getElementById('global-msg');
+        el.textContent = text;
+        el.className = 'status-msg ' + (isErr ? 'err' : 'ok');
+      }
+
+      function clearEl(el) {
+        while (el.firstChild) el.removeChild(el.firstChild);
+      }
+
+      function runGas(fnName) {
+        var args = Array.prototype.slice.call(arguments, 1);
+        return new Promise(function (resolve, reject) {
+          var runner = google.script.run
+            .withSuccessHandler(function (res) {
+              if (res && res.success) {
+                resolve(res.data);
+              } else {
+                var msg = (res && res.error && res.error.message) ? res.error.message : 'Request failed.';
+                reject(new Error(msg));
+              }
+            })
+            .withFailureHandler(function (err) {
+              reject(new Error(err && err.message ? err.message : 'Server communication error.'));
+            });
+          runner[fnName].apply(runner, args);
+        });
+      }
+
+      function renderCatalog() {
+        var grid = document.getElementById('catalog-grid');
+        var emptyEl = document.getElementById('catalog-empty');
+        var search = document.getElementById('search-input').value.trim().toLowerCase();
+        var cat = document.getElementById('category-filter').value;
+
+        clearEl(grid);
+        var filtered = catalog.filter(function (p) {
+          if (cat && p.category !== cat) return false;
+          if (search) {
+            var hay = (p.name + ' ' + p.description + ' ' + p.sku).toLowerCase();
+            if (hay.indexOf(search) === -1) return false;
+          }
+          return true;
+        });
+
+        if (filtered.length === 0) {
+          emptyEl.style.display = 'block';
+          return;
+        }
+        emptyEl.style.display = 'none';
+
+        filtered.forEach(function (p) {
+          var card = document.createElement('div');
+          card.className = 'product-card';
+
+          if (p.image_url) {
+            var img = document.createElement('img');
+            img.src = p.image_url;
+            img.alt = p.name;
+            card.appendChild(img);
+          }
+
+          var title = document.createElement('strong');
+          title.textContent = p.name;
+          card.appendChild(title);
+
+          var desc = document.createElement('div');
+          desc.className = 'muted';
+          desc.textContent = p.description || p.category;
+          card.appendChild(desc);
+
+          var price = document.createElement('div');
+          price.className = 'price';
+          price.textContent = formatRp(p.price);
+          card.appendChild(price);
+
+          var stock = document.createElement('div');
+          stock.className = 'muted';
+          stock.textContent = p.stock > 0 ? ('Stock: ' + p.stock) : 'Out of stock';
+          card.appendChild(stock);
+
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = p.stock > 0 ? 'Add to Cart' : 'Unavailable';
+          btn.disabled = p.stock <= 0;
+          btn.style.marginTop = '8px';
+          btn.addEventListener('click', function () { addToCart(p.product_id); });
+          card.appendChild(btn);
+
+          grid.appendChild(card);
+        });
+      }
+
+      function addToCart(productId) {
+        var prod = catalog.find(function (p) { return p.product_id === productId; });
+        if (!prod || prod.stock <= 0) return;
+
+        var existing = cart.find(function (c) { return c.product_id === productId; });
+        if (existing) {
+          if (existing.quantity >= prod.stock) {
+            showMsg('Maximum available stock reached for ' + prod.name, true);
+            return;
+          }
+          existing.quantity += 1;
+        } else {
+          cart.push({ product_id: productId, quantity: 1 });
+        }
+        saveCart();
+        renderCart();
+      }
+
+      function updateCartQty(productId, delta) {
+        var idx = cart.findIndex(function (c) { return c.product_id === productId; });
+        if (idx === -1) return;
+        var next = cart[idx].quantity + delta;
+        if (next <= 0) {
+          cart.splice(idx, 1);
+        } else {
+          var prod = catalog.find(function (p) { return p.product_id === productId; });
+          if (prod && next > prod.stock) {
+            showMsg('Insufficient stock for ' + prod.name, true);
+            return;
+          }
+          cart[idx].quantity = next;
+        }
+        saveCart();
+        renderCart();
+      }
+
+      function renderCart() {
+        var container = document.getElementById('cart-items');
+        var emptyEl = document.getElementById('cart-empty');
+        var subEl = document.getElementById('cart-subtotal');
+        clearEl(container);
+
+        if (cart.length === 0) {
+          emptyEl.style.display = 'block';
+          subEl.textContent = formatRp(0);
+          return;
+        }
+        emptyEl.style.display = 'none';
+
+        var subtotal = 0;
+        cart.forEach(function (item) {
+          var prod = catalog.find(function (p) { return p.product_id === item.product_id; });
+          var name = prod ? prod.name : item.product_id;
+          var price = prod ? prod.price : 0;
+          subtotal += price * item.quantity;
+
+          var row = document.createElement('div');
+          row.className = 'cart-item';
+
+          var info = document.createElement('div');
+          var nm = document.createElement('div');
+          nm.textContent = name;
+          var pr = document.createElement('div');
+          pr.className = 'muted';
+          pr.textContent = formatRp(price) + ' x ' + item.quantity;
+          info.appendChild(nm);
+          info.appendChild(pr);
+
+          var ctrl = document.createElement('div');
+          ctrl.className = 'qty-ctrl';
+          var minus = document.createElement('button');
+          minus.type = 'button';
+          minus.className = 'secondary';
+          minus.textContent = '-';
+          minus.addEventListener('click', function () { updateCartQty(item.product_id, -1); });
+
+          var qtyTxt = document.createElement('span');
+          qtyTxt.textContent = String(item.quantity);
+
+          var plus = document.createElement('button');
+          plus.type = 'button';
+          plus.className = 'secondary';
+          plus.textContent = '+';
+          plus.addEventListener('click', function () { updateCartQty(item.product_id, 1); });
+
+          ctrl.appendChild(minus);
+          ctrl.appendChild(qtyTxt);
+          ctrl.appendChild(plus);
+          row.appendChild(info);
+          row.appendChild(ctrl);
+          container.appendChild(row);
+        });
+
+        subEl.textContent = formatRp(subtotal);
+      }
+
+      function renderOrderPanel(orderData, lookupToken) {
+        var panel = document.getElementById('active-order-panel');
+        clearEl(panel);
+        panel.style.display = 'block';
+
+        var title = document.createElement('h4');
+        title.textContent = 'Order ' + orderData.order_number;
+        panel.appendChild(title);
+
+        var status = document.createElement('p');
+        status.textContent = 'Order Status: ' + orderData.order_status + ' | Payment: ' + orderData.payment_status;
+        panel.appendChild(status);
+
+        var total = document.createElement('p');
+        total.innerHTML = '';
+        var strongTotal = document.createElement('strong');
+        strongTotal.textContent = 'Total to Pay: ' + formatRp(orderData.total);
+        total.appendChild(strongTotal);
+        panel.appendChild(total);
+
+        if (orderData.order_status === 'PENDING_PAYMENT' && orderData.payment_status !== 'PAID') {
+          var qrisBox = document.createElement('div');
+          qrisBox.className = 'qris-box';
+
+          if (publicConfig.qrisConfigured && publicConfig.qrisImageUrl) {
+            var qrisImg = document.createElement('img');
+            qrisImg.src = publicConfig.qrisImageUrl;
+            qrisImg.alt = 'QRIS Merchant Code';
+            qrisBox.appendChild(qrisImg);
+          } else {
+            var warn = document.createElement('div');
+            warn.className = 'muted';
+            warn.textContent = '[Development Mode] QRIS merchant image URL is not yet configured in Script Properties (QRIS_IMAGE_URL).';
+            qrisBox.appendChild(warn);
+          }
+
+          var instr = document.createElement('p');
+          instr.className = 'muted';
+          instr.textContent = 'Scan QRIS, pay exact amount ' + formatRp(orderData.total) + ', then submit your payment reference below for manual verification.';
+          qrisBox.appendChild(instr);
+          panel.appendChild(qrisBox);
+
+          var refInput = document.createElement('input');
+          refInput.type = 'text';
+          refInput.placeholder = 'Payment reference / sender name (optional)';
+          refInput.style.width = '100%';
+          refInput.style.marginBottom = '8px';
+          panel.appendChild(refInput);
+
+          var confirmBtn = document.createElement('button');
+          confirmBtn.type = 'button';
+          confirmBtn.textContent = 'I Have Paid (Submit Confirmation)';
+          confirmBtn.addEventListener('click', function () {
+            confirmBtn.disabled = true;
+            runGas('submitPaymentConfirmation', {
+              order_number: orderData.order_number,
+              lookup_token: lookupToken,
+              payment_reference: refInput.value.trim()
+            }).then(function (res) {
+              showMsg('Payment confirmation submitted. Waiting for admin verification.', false);
+              renderOrderPanel(Object.assign({}, orderData, res), lookupToken);
+            }).catch(function (err) {
+              showMsg(err.message, true);
+              confirmBtn.disabled = false;
+            });
+          });
+          panel.appendChild(confirmBtn);
+
+          var cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'danger';
+          cancelBtn.style.marginLeft = '8px';
+          cancelBtn.textContent = 'Cancel Order';
+          cancelBtn.addEventListener('click', function () {
+            cancelBtn.disabled = true;
+            runGas('cancelPublicOrder', orderData.order_number, lookupToken).then(function () {
+              showMsg('Order cancelled and stock released.', false);
+              checkOrder(orderData.order_number, lookupToken);
+              loadCatalog();
+            }).catch(function (err) {
+              showMsg(err.message, true);
+              cancelBtn.disabled = false;
+            });
+          });
+          panel.appendChild(cancelBtn);
+        }
+      }
+
+      function checkOrder(orderNumber, lookupToken) {
+        runGas('getPublicOrderStatus', orderNumber, lookupToken).then(function (data) {
+          renderOrderPanel(data, lookupToken);
+        }).catch(function (err) {
+          showMsg(err.message, true);
+        });
+      }
+
+      function loadCatalog() {
+        document.getElementById('catalog-loading').style.display = 'block';
+        Promise.all([runGas('getPublicConfig'), runGas('getPublicCatalog', {})])
+          .then(function (results) {
+            publicConfig = results[0];
+            catalog = results[1] || [];
+            document.getElementById('app-title').textContent = publicConfig.appName || 'CHICKUROLL Smart Sales';
+            document.getElementById('env-badge').textContent = (publicConfig.environment || 'dev').toUpperCase() + ' | ' + (publicConfig.timezone || 'Asia/Jakarta');
+
+            var catSelect = document.getElementById('category-filter');
+            var currentCat = catSelect.value;
+            clearEl(catSelect);
+            var optAll = document.createElement('option');
+            optAll.value = '';
+            optAll.textContent = 'All Categories';
+            catSelect.appendChild(optAll);
+
+            var cats = Array.from(new Set(catalog.map(function (p) { return p.category; }).filter(Boolean)));
+            cats.forEach(function (c) {
+              var opt = document.createElement('option');
+              opt.value = c;
+              opt.textContent = c;
+              catSelect.appendChild(opt);
+            });
+            catSelect.value = currentCat;
+
+            document.getElementById('catalog-loading').style.display = 'none';
+            renderCatalog();
+            renderCart();
+          })
+          .catch(function (err) {
+            document.getElementById('catalog-loading').style.display = 'none';
+            showMsg(err.message, true);
+          });
+      }
+
+      document.getElementById('search-input').addEventListener('input', renderCatalog);
+      document.getElementById('category-filter').addEventListener('change', renderCatalog);
+      document.getElementById('refresh-btn').addEventListener('click', loadCatalog);
+      document.getElementById('clear-cart-btn').addEventListener('click', function () {
+        cart = [];
+        saveCart();
+        renderCart();
+      });
+
+      document.getElementById('track-btn').addEventListener('click', function () {
+        var num = document.getElementById('track-order-number').value.trim();
+        var tok = document.getElementById('track-lookup-token').value.trim();
+        checkOrder(num, tok);
+      });
+
+      document.getElementById('checkout-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (isSubmitting) return;
+        if (cart.length === 0) {
+          showMsg('Your cart is empty.', true);
+          return;
+        }
+
+        isSubmitting = true;
+        var btn = document.getElementById('checkout-btn');
+        btn.disabled = true;
+        btn.textContent = 'Processing...';
+
+        var idempKey = 'ORD_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
+        var payload = {
+          customer_name: document.getElementById('cust-name').value.trim(),
+          customer_phone: document.getElementById('cust-phone').value.trim(),
+          order_type: document.getElementById('order-type').value,
+          notes: document.getElementById('order-notes').value.trim(),
+          idempotency_key: idempKey,
+          items: cart
+        };
+
+        runGas('submitOrder', payload)
+          .then(function (res) {
+            cart = [];
+            saveCart();
+            renderCart();
+            loadCatalog();
+            var ord = res.order;
+            document.getElementById('track-order-number').value = ord.order_number;
+            document.getElementById('track-lookup-token').value = ord.lookup_token;
+            try {
+              localStorage.setItem(LAST_ORDER_KEY, JSON.stringify({ order_number: ord.order_number, lookup_token: ord.lookup_token }));
+            } catch (ignore) {}
+            showMsg('Order ' + ord.order_number + ' created! Complete QRIS payment below.', false);
+            renderOrderPanel(ord, ord.lookup_token);
+          })
+          .catch(function (err) {
+            showMsg(err.message, true);
+          })
+          .finally(function () {
+            isSubmitting = false;
+            btn.disabled = false;
+            btn.textContent = 'Place Order';
+          });
+      });
+
+      var savedOrder = loadJson(LAST_ORDER_KEY, null);
+      if (savedOrder && savedOrder.order_number && savedOrder.lookup_token) {
+        document.getElementById('track-order-number').value = savedOrder.order_number;
+        document.getElementById('track-lookup-token').value = savedOrder.lookup_token;
+      }
+
+      loadCatalog();
+    })();
+  </script>
+</body>
+</html>

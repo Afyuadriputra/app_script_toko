@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "check": "node -e \"const fs=require('fs'),vm=require('vm');['src/Code.js','src/Database.js','src/Sales.js','src/Telegram.js'].forEach(f=>new vm.Script(fs.readFileSync(f,'utf8'),{filename:f}));console.log('Syntax check PASS')\"",
+    "test": "node --test tests/app.test.js"
   },
   "keywords": [],
   "author": "",

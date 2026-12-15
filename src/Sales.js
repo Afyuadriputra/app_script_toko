@@ -1691,7 +1691,7 @@ var DEMO_PRODUCTS_CATALOG_ = [
  * Return exact counts of DEMO_ records across business worksheets.
  * @return {Object}
  */
-function salesGetDemoCounts() {
+function salesGetDemoCounts_() {
   var products = dbFindWhere_('Products', function (r) { return String(r.product_id || '').indexOf('DEMO_') === 0; });
   var inventory = dbFindWhere_('Inventory', function (r) { return String(r.inventory_id || '').indexOf('DEMO_') === 0; });
   var orders = dbFindWhere_('Orders', function (r) { return String(r.order_id || '').indexOf('DEMO_') === 0; });
@@ -1711,7 +1711,7 @@ function salesGetDemoCounts() {
  * Preview what demo seeding would create without mutating the database.
  * @return {Object}
  */
-function salesPreviewDemoSeed() {
+function salesPreviewDemoSeed_() {
   var existingProducts = dbReadAll_('Products');
   var existingSkus = {};
   for (var i = 0; i < existingProducts.length; i++) {
@@ -1723,7 +1723,7 @@ function salesPreviewDemoSeed() {
       productsToCreate++;
     }
   }
-  var counts = salesGetDemoCounts();
+  var counts = salesGetDemoCounts_();
   var ordersToCreate = Math.max(0, 30 - counts.orders);
 
   return {
@@ -1741,7 +1741,7 @@ function salesPreviewDemoSeed() {
  * @param {string=} actor
  * @return {Object}
  */
-function salesSeedDemoData(actor) {
+function salesSeedDemoData_(actor) {
   var lock = LockService.getScriptLock();
   lock.waitLock(15000);
   var createdProducts = 0;
@@ -1940,7 +1940,7 @@ function salesSeedDemoData(actor) {
   return {
     createdProducts: createdProducts,
     createdOrders: createdOrders,
-    counts: salesGetDemoCounts()
+    counts: salesGetDemoCounts_()
   };
 }
 
@@ -1950,7 +1950,7 @@ function salesSeedDemoData(actor) {
  * @param {string=} actor
  * @return {Object}
  */
-function salesCleanupDemoData(confirmToken, actor) {
+function salesCleanupDemoData_(confirmToken, actor) {
   if (confirmToken !== 'CONFIRM_REMOVE_DEMO_DATA') {
     throw SalesError_('VALIDATION_ERROR', 'Explicit confirmation token CONFIRM_REMOVE_DEMO_DATA is required.');
   }
@@ -1976,7 +1976,7 @@ function salesCleanupDemoData(confirmToken, actor) {
   dbLog_('INFO', 'Sales', 'DEMO_DATA_CLEANED', actor || 'admin', 'Removed demo records: ' + JSON.stringify(deleted));
   return {
     deleted: deleted,
-    remainingDemoCounts: salesGetDemoCounts(),
+    remainingDemoCounts: salesGetDemoCounts_(),
     reconciliation: reconciliation
   };
 }

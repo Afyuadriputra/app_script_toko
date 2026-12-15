@@ -198,6 +198,21 @@ function handleRpc_(fn, successMessage) {
   }
 }
 
+/**
+ * Guard owner-only editor/trigger functions against anonymous web invocation via google.script.run.
+ */
+function assertEditorOrOwner_() {
+  var effective = '';
+  var active = '';
+  try {
+    effective = String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase();
+    active = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase();
+  } catch (ignore) {}
+  if (effective && active !== effective) {
+    throw new Error('Forbidden: owner-only Apps Script Editor execution required.');
+  }
+}
+
 /* =====================================================
  * ADMINISTRATOR AUTHENTICATION & SESSIONS (DEFAULT DENY)
  * ===================================================== */
@@ -950,7 +965,7 @@ function adminGetSalesAnalytics(auth, params) {
 
 function adminGetDatabaseHealth(auth) {
   return handleAdminRpc_(auth, function () {
-    return getDatabaseHealth();
+    return getDatabaseHealth_();
   });
 }
 
@@ -979,7 +994,7 @@ function adminGetRecentLogs(auth, limit) {
 
 function adminGetTelegramHealth(auth) {
   return handleAdminRpc_(auth, function () {
-    return telegramGetHealth();
+    return telegramGetHealth_();
   });
 }
 
@@ -991,13 +1006,13 @@ function adminSendTestTelegram(auth) {
 
 function adminInstallTelegramTrigger(auth) {
   return handleAdminRpc_(auth, function () {
-    return telegramInstallPollingTrigger();
+    return telegramInstallPollingTrigger_();
   }, 'Telegram polling trigger installed');
 }
 
 function adminRemoveTelegramTrigger(auth) {
   return handleAdminRpc_(auth, function () {
-    return telegramRemovePollingTrigger();
+    return telegramRemovePollingTrigger_();
   }, 'Telegram polling trigger removed');
 }
 
@@ -1095,31 +1110,31 @@ function adminUploadProductImage(auth, payload) {
 
 function adminGetDatabaseInventory(auth) {
   return handleAdminRpc_(auth, function () {
-    return dbInspectInventory();
+    return dbInspectInventory_();
   });
 }
 
 function adminPreviewDemoSeed(auth) {
   return handleAdminRpc_(auth, function () {
-    return salesPreviewDemoSeed();
+    return salesPreviewDemoSeed_();
   });
 }
 
 function adminSeedDemoData(auth) {
   return handleAdminRpc_(auth, function (actor) {
-    return salesSeedDemoData(actor);
+    return salesSeedDemoData_(actor);
   }, 'Demo data seeded');
 }
 
 function adminGetDemoCounts(auth) {
   return handleAdminRpc_(auth, function () {
-    return salesGetDemoCounts();
+    return salesGetDemoCounts_();
   });
 }
 
 function adminCleanupDemoData(auth, confirmToken) {
   return handleAdminRpc_(auth, function (actor) {
-    return salesCleanupDemoData(confirmToken, actor);
+    return salesCleanupDemoData_(confirmToken, actor);
   }, 'Demo data cleaned up');
 }
 
@@ -1128,6 +1143,7 @@ function adminCleanupDemoData(auth, confirmToken) {
  * ===================================================== */
 
 function testChickurollInfrastructure() {
+  assertEditorOrOwner_();
   var start = Date.now();
 
   chickurollHeader_('CHICKUROLL SMART SALES SYSTEM');
@@ -1189,6 +1205,7 @@ function testChickurollInfrastructure() {
 }
 
 function finalizeChickurollInfrastructure() {
+  assertEditorOrOwner_();
   var start = Date.now();
   chickurollHeader_('CHICKUROLL FINAL INFRASTRUCTURE TEST');
 
@@ -1297,12 +1314,13 @@ function finalizeChickurollInfrastructure() {
  * @return {Object}
  */
 function runChickurollPreflight() {
+  assertEditorOrOwner_();
   var start = Date.now();
   chickurollHeader_('CHICKUROLL M1-M2 CLOUD PREFLIGHT');
 
   var infra = testChickurollInfrastructure();
-  var dbInit = initializeDatabase();
-  var health = getDatabaseHealth();
+  var dbInit = initializeDatabase_();
+  var health = getDatabaseHealth_();
 
   var ready = Boolean(infra.success && dbInit.success && health.schemaValid && health.timezoneOk);
   var status = ready ? 'PREFLIGHT_PASS' : 'PREFLIGHT_PARTIAL';
@@ -1324,14 +1342,15 @@ function runChickurollPreflight() {
  * @return {Object}
  */
 function runChickurollFinalVerification() {
+  assertEditorOrOwner_();
   var start = Date.now();
   chickurollHeader_('CHICKUROLL FINAL CLOUD VERIFICATION (M1-M6)');
 
   var preflight = runChickurollPreflight();
-  var tgHealth = telegramGetHealth();
+  var tgHealth = telegramGetHealth_();
   var reconciliation = salesGetSystemReconciliation();
-  var inventory = dbInspectInventory();
-  var demoCounts = salesGetDemoCounts();
+  var inventory = dbInspectInventory_();
+  var demoCounts = salesGetDemoCounts_();
   var config = chickurollConfig_();
   var props = PropertiesService.getScriptProperties();
 
@@ -1391,60 +1410,98 @@ function runChickurollFinalVerification() {
 
 /**
  * Consolidated owner-run M6-R2 setup procedure for Apps Script Editor.
- * Coordinates DB init, schema check, inventory audit, optional admin provisioning
- * (via options.adminPassword or ADMIN_BOOTSTRAP_PASSWORD), and optional demo seeding.
- * Never exposes credentials or activates Telegram/real payments automatically.
+ * Can be executed directly via the Run button with zero parameters.
+ * Reads ADMIN_BOOTSTRAP_PASSWORD and DEMO_SEED_APPROVED from Script Properties.
+ * Never prints passwords/tokens or activates Telegram/real payments automatically.
  * @param {Object=} options
  * @return {Object}
  */
 function runChickurollM6R2Setup(options) {
+  assertEditorOrOwner_();
   var opts = options || {};
   var start = Date.now();
   chickurollHeader_('CHICKUROLL M6-R2 CONSOLIDATED SETUP');
 
-  var dbInit = initializeDatabase();
-  var schema = validateDatabaseSchema();
-  var inventoryBefore = dbInspectInventory();
+  var dbInit = initializeDatabase_();
+  var schema = validateDatabaseSchema_();
+  var inventoryBefore = dbInspectInventory_();
   var props = PropertiesService.getScriptProperties();
 
-  // Owner-controlled account provisioning (reads options.adminPassword or clears ADMIN_BOOTSTRAP_PASSWORD)
-  var bootstrapPw = opts.adminPassword || props.getProperty('ADMIN_BOOTSTRAP_PASSWORD') || '';
+  // Owner-controlled account provisioning: delete ADMIN_BOOTSTRAP_PASSWORD only AFTER success
+  var bootstrapFromProp = String(props.getProperty('ADMIN_BOOTSTRAP_PASSWORD') || '');
+  var bootstrapPw = opts.adminPassword || bootstrapFromProp;
   var adminStatus;
   if (bootstrapPw) {
-    if (props.getProperty('ADMIN_BOOTSTRAP_PASSWORD')) {
-      props.deleteProperty('ADMIN_BOOTSTRAP_PASSWORD');
-    }
     adminStatus = provisionAdminAccount_(opts.adminUsername || 'admin', bootstrapPw, {
       requirePasswordChange: opts.requirePasswordChange !== false,
       forceReset: Boolean(opts.forceReset)
     });
+    if (bootstrapFromProp) {
+      props.deleteProperty('ADMIN_BOOTSTRAP_PASSWORD');
+    }
   } else {
     adminStatus = {
       provisioned: Boolean(props.getProperty('ADMIN_ACCESS_TOKEN_HASH')),
       username: String(props.getProperty('ADMIN_USERNAME') || ''),
+      role: String(props.getProperty('ADMIN_ROLE') || 'SUPER_ADMIN'),
+      webAuthEnabled: String(props.getProperty('ADMIN_WEB_AUTH_ENABLED') || 'false').toLowerCase() === 'true',
       note: props.getProperty('ADMIN_ACCESS_TOKEN_HASH')
         ? 'Already configured'
         : 'Set ADMIN_BOOTSTRAP_PASSWORD in Script Properties and re-run to provision.'
     };
   }
 
-  var demoPreview = salesPreviewDemoSeed();
+  var demoPreview = salesPreviewDemoSeed_();
+  var seedApproved = opts.seedDemo === true ||
+    String(props.getProperty('DEMO_SEED_APPROVED') || '').trim().toLowerCase() === 'true';
   var demoSeedResult = null;
-  if (opts.seedDemo === true) {
-    demoSeedResult = salesSeedDemoData('owner-setup');
+  if (seedApproved) {
+    demoSeedResult = salesSeedDemoData_('owner-setup');
   }
 
-  var health = getDatabaseHealth();
+  var health = getDatabaseHealth_();
+  var config = chickurollConfig_();
+  var tgHealth = telegramGetHealth_();
   var reconciliation = salesGetSystemReconciliation();
-  var inventoryAfter = dbInspectInventory();
+  var inventoryAfter = dbInspectInventory_();
+
+  var worksheetCounts = {};
+  var wsKeys = Object.keys(inventoryAfter.worksheets || {});
+  for (var w = 0; w < wsKeys.length; w++) {
+    var wsName = wsKeys[w];
+    worksheetCounts[wsName] = inventoryAfter.worksheets[wsName].totalRecords;
+  }
 
   var report = {
     success: Boolean(dbInit.success && schema.valid && health.timezoneOk && reconciliation.healthy),
-    dbInit: dbInit,
-    schemaValid: schema.valid,
-    adminStatus: adminStatus,
+    databaseStatus: {
+      databaseName: health.databaseName,
+      schemaValid: schema.valid,
+      timezone: health.timezone,
+      timezoneOk: health.timezoneOk
+    },
+    adminStatus: {
+      username: adminStatus.username || 'admin',
+      role: adminStatus.role || 'SUPER_ADMIN',
+      provisioned: Boolean(props.getProperty('ADMIN_ACCESS_TOKEN_HASH')),
+      webAuthEnabled: String(props.getProperty('ADMIN_WEB_AUTH_ENABLED') || 'false').toLowerCase() === 'true',
+      passwordChangeRequired: String(props.getProperty('ADMIN_PASSWORD_CHANGE_REQUIRED') || 'false').toLowerCase() === 'true'
+    },
+    qrisStatus: {
+      qrisConfigured: Boolean(config.QRIS_IMAGE_URL),
+      qrisEnabled: config.QRIS_ENABLED === 'true',
+      version: parseInt(config.QRIS_VERSION, 10) || 0
+    },
+    telegramStatus: {
+      botConnected: tgHealth.botConnected,
+      telegramEnabled: tgHealth.telegramEnabled,
+      pollingMode: tgHealth.pollingMode,
+      triggerInstalled: tgHealth.triggerInstalled
+    },
+    demoSeedApproved: seedApproved,
     demoPreview: demoPreview,
     demoSeedResult: demoSeedResult,
+    worksheetRecordCounts: worksheetCounts,
     reconciliation: reconciliation,
     inventoryBefore: inventoryBefore.worksheets,
     inventoryAfter: inventoryAfter.worksheets,

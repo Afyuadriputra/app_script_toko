@@ -33,6 +33,7 @@ function createGasHarness(options = {}) {
   const sheetsStore = {};
   let spreadsheetTz = options.spreadsheetTz || 'Asia/Jakarta';
   let activeUserEmail = options.activeUserEmail || '';
+  let effectiveUserEmail = options.effectiveUserEmail || '';
   let lockCount = 0;
   let telegramMessagesSent = [];
   let faultHook = options.faultHook || null;
@@ -146,6 +147,9 @@ function createGasHarness(options = {}) {
           setProperty(k, v) { propsStore[k] = String(v); },
           setProperties(obj) {
             Object.keys(obj).forEach((k) => { propsStore[k] = String(obj[k]); });
+          },
+          deleteProperty(k) {
+            delete propsStore[k];
           }
         };
       }
@@ -225,7 +229,8 @@ function createGasHarness(options = {}) {
     },
     Session: {
       getScriptTimeZone() { return 'Asia/Jakarta'; },
-      getActiveUser() { return { getEmail: () => activeUserEmail }; }
+      getActiveUser() { return { getEmail: () => activeUserEmail }; },
+      getEffectiveUser() { return { getEmail: () => effectiveUserEmail }; }
     },
     ScriptApp: {
       AuthMode: { FULL: 'FULL' },
@@ -321,7 +326,8 @@ function createGasHarness(options = {}) {
     getTriggers: () => triggers,
     setFaultHook: (fn) => { faultHook = fn; },
     setUrlFetchHook: (fn) => { urlFetchHook = fn; },
-    setActiveEmail: (email) => { activeUserEmail = email; }
+    setActiveEmail: (email) => { activeUserEmail = email; },
+    setEffectiveEmail: (email) => { effectiveUserEmail = email; }
   };
 }
 
@@ -1190,4 +1196,55 @@ test('M6-R2 Seeding: Consolidated setup, 8 demo products, 30 demo orders, analyt
   const stillThere = h.ctx.getPublicProductDetail(realProd.product_id);
   assert.equal(stillThere.success, true);
   assert.equal(stillThere.data.sku, 'REAL-001');
+});
+
+/* =====================================================
+ * SUITE 14: ZERO-PARAM OWNER BOOTSTRAP & WEB CALLER GUARD
+ * ===================================================== */
+test('M6-R2 Owner Bootstrap: Zero-param runChickurollM6R2Setup and anonymous web invocation block', () => {
+  const h = createGasHarness({
+    properties: {
+      ADMIN_BOOTSTRAP_PASSWORD: 'OwnerZeroParam2026!',
+      DEMO_SEED_APPROVED: 'true'
+    }
+  });
+  h.setEffectiveEmail('owner@chickuroll.local');
+
+  // 1. Anonymous web caller (activeEmail === '') cannot invoke owner-only setup or DB init
+  h.setActiveEmail('');
+  assert.throws(() => h.ctx.runChickurollM6R2Setup(), /Forbidden: owner-only/);
+  assert.throws(() => h.ctx.initializeDatabase(), /Forbidden: owner-only/);
+  assert.throws(() => h.ctx.testDatabaseConnection(), /Forbidden: owner-only/);
+  assert.throws(() => h.ctx.runChickurollFinalVerification(), /Forbidden: owner-only/);
+
+  // 2. Owner running in Apps Script Editor (activeEmail === effectiveEmail) with ZERO parameters
+  h.setActiveEmail('owner@chickuroll.local');
+  const res = h.ctx.runChickurollM6R2Setup();
+
+  assert.equal(res.success, true);
+  assert.equal(res.adminStatus.username, 'admin');
+  assert.equal(res.adminStatus.role, 'SUPER_ADMIN');
+  assert.equal(res.adminStatus.provisioned, true);
+  assert.equal(res.adminStatus.webAuthEnabled, true);
+  assert.equal(res.adminStatus.passwordChangeRequired, true);
+  // Temporary bootstrap password must be deleted after provisioning
+  assert.equal(h.propsStore.ADMIN_BOOTSTRAP_PASSWORD, undefined);
+
+  // Demo seeding executed via DEMO_SEED_APPROVED=true
+  assert.equal(res.demoSeedApproved, true);
+  assert.equal(res.demoSeedResult.createdProducts, 8);
+  assert.equal(res.demoSeedResult.createdOrders, 30);
+  assert.equal(res.worksheetRecordCounts.Products, 8);
+  assert.equal(res.worksheetRecordCounts.Orders, 30);
+
+  // Telegram & QRIS remain safely inactive
+  assert.equal(res.telegramStatus.telegramEnabled, false);
+  assert.equal(res.qrisStatus.qrisConfigured, false);
+  assert.equal(res.reconciliation.healthy, true);
+
+  // 3. Re-running with zero parameters is idempotent
+  const rerun = h.ctx.runChickurollM6R2Setup();
+  assert.equal(rerun.success, true);
+  assert.equal(rerun.demoSeedResult.createdProducts, 0);
+  assert.equal(rerun.demoSeedResult.createdOrders, 0);
 });

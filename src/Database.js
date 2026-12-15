@@ -200,6 +200,11 @@ function dbObjectToRow_(headers, obj) {
  * @return {Object} Initialization summary
  */
 function initializeDatabase() {
+  assertEditorOrOwner_();
+  return initializeDatabase_();
+}
+
+function initializeDatabase_() {
   var config = chickurollConfig_();
   var db = dbGetSpreadsheet_();
   var lock = LockService.getScriptLock();
@@ -280,6 +285,11 @@ function initializeDatabase() {
  * @return {Object} Validation result
  */
 function validateDatabaseSchema() {
+  assertEditorOrOwner_();
+  return validateDatabaseSchema_();
+}
+
+function validateDatabaseSchema_() {
   var db = dbGetSpreadsheet_();
   var sheetNames = Object.keys(DB_SCHEMAS_);
   var issues = [];
@@ -327,9 +337,14 @@ function validateDatabaseSchema() {
  * @return {Object}
  */
 function getDatabaseHealth() {
+  assertEditorOrOwner_();
+  return getDatabaseHealth_();
+}
+
+function getDatabaseHealth_() {
   var config = chickurollConfig_();
   var db = dbGetSpreadsheet_();
-  var validation = validateDatabaseSchema();
+  var validation = validateDatabaseSchema_();
   var props = PropertiesService.getScriptProperties();
 
   return {
@@ -571,7 +586,7 @@ function dbDeleteDemoRecords_(sheetName, idField) {
  * Never exposes customer PII or modifies existing records.
  * @return {Object}
  */
-function dbInspectInventory() {
+function dbInspectInventory_() {
   var db = dbGetSpreadsheet_();
   var sheetNames = Object.keys(DB_SCHEMAS_);
   var idFields = {
@@ -722,6 +737,7 @@ function dbLog_(level, module, action, referenceId, message) {
  * @return {Object}
  */
 function testDatabaseConnection() {
+  assertEditorOrOwner_();
   var start = Date.now();
 
   chickurollHeader_('CHICKUROLL DATABASE PREFLIGHT');

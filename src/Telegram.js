@@ -109,6 +109,7 @@ function chickurollTelegramRequest_(method, payload, options) {
  * @return {Object}
  */
 function testChickurollTelegram() {
+  assertEditorOrOwner_();
   var start = Date.now();
   var props = PropertiesService.getScriptProperties();
 
@@ -393,7 +394,7 @@ function telegramHandleCommand_(rawCommand) {
   }
 
   if (cmd === '/status') {
-    var health = getDatabaseHealth();
+    var health = getDatabaseHealth_();
     var rec = salesGetSystemReconciliation();
     return {
       text: [
@@ -559,6 +560,7 @@ function telegramNotifyEvent_(eventType, data, options) {
  * @return {Object}
  */
 function pollTelegramUpdates() {
+  assertEditorOrOwner_();
   var props = PropertiesService.getScriptProperties();
   var enabled = String(props.getProperty('TELEGRAM_ENABLED') || 'false').toLowerCase() === 'true';
   var mode = String(props.getProperty('TELEGRAM_MODE') || '').trim().toLowerCase();
@@ -645,6 +647,11 @@ function pollTelegramUpdates() {
  * @return {Object}
  */
 function telegramInstallPollingTrigger() {
+  assertEditorOrOwner_();
+  return telegramInstallPollingTrigger_();
+}
+
+function telegramInstallPollingTrigger_() {
   var triggers = ScriptApp.getProjectTriggers();
   for (var i = 0; i < triggers.length; i++) {
     if (triggers[i].getHandlerFunction() === TELEGRAM_POLLING_HANDLER_) {
@@ -664,6 +671,11 @@ function telegramInstallPollingTrigger() {
  * @return {Object}
  */
 function telegramRemovePollingTrigger() {
+  assertEditorOrOwner_();
+  return telegramRemovePollingTrigger_();
+}
+
+function telegramRemovePollingTrigger_() {
   var triggers = ScriptApp.getProjectTriggers();
   var removed = 0;
   for (var i = 0; i < triggers.length; i++) {
@@ -683,6 +695,11 @@ function telegramRemovePollingTrigger() {
  * @return {Object}
  */
 function telegramGetHealth() {
+  assertEditorOrOwner_();
+  return telegramGetHealth_();
+}
+
+function telegramGetHealth_() {
   var props = PropertiesService.getScriptProperties();
   var expectedUsername = String(props.getProperty('TELEGRAM_BOT_USERNAME') || '').trim();
   var enabled = String(props.getProperty('TELEGRAM_ENABLED') || 'false').toLowerCase() === 'true';

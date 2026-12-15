@@ -36,6 +36,10 @@ function createGasHarness(options = {}) {
   let lockCount = 0;
   let telegramMessagesSent = [];
   let faultHook = options.faultHook || null;
+  let urlFetchHook = options.urlFetchHook || null;
+  const driveFolders = {};
+  const driveFiles = [];
+  const triggers = [];
 
   function makeRange(sheetObj, row, col, numRows, numCols) {
     return {
@@ -150,12 +154,55 @@ function createGasHarness(options = {}) {
       getScriptLock() {
         return {
           waitLock() { lockCount++; },
+          tryLock() { lockCount++; return true; },
           releaseLock() { lockCount = Math.max(0, lockCount - 1); }
         };
       }
     },
+    DriveApp: {
+      Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' },
+      Permission: { VIEW: 'VIEW' },
+      getFoldersByName(name) {
+        const list = driveFolders[name] ? [driveFolders[name]] : [];
+        let idx = 0;
+        return {
+          hasNext: () => idx < list.length,
+          next: () => list[idx++]
+        };
+      },
+      createFolder(name) {
+        const folder = {
+          name,
+          createFile(blob) {
+            const fileObj = {
+              id: 'DRV_FILE_' + (driveFiles.length + 1),
+              name: blob.name,
+              mimeType: blob.mimeType,
+              bytes: blob.bytes,
+              trashed: false,
+              sharing: null,
+              getId() { return this.id; },
+              setSharing(acc, perm) { this.sharing = { acc, perm }; },
+              setTrashed(v) { this.trashed = v; }
+            };
+            driveFiles.push(fileObj);
+            return fileObj;
+          }
+        };
+        driveFolders[name] = folder;
+        return folder;
+      }
+    },
     Utilities: {
       getUuid() { return crypto.randomUUID(); },
+      sleep() {},
+      base64Decode(b64) {
+        const buf = Buffer.from(b64, 'base64');
+        return Array.from(buf);
+      },
+      newBlob(bytes, mimeType, name) {
+        return { bytes, mimeType, name };
+      },
       formatDate(date, tz, pattern) {
         const d = new Date(date);
         // Convert to Asia/Jakarta (UTC+7)
@@ -182,7 +229,29 @@ function createGasHarness(options = {}) {
     },
     ScriptApp: {
       AuthMode: { FULL: 'FULL' },
-      requireScopes() {}
+      requireScopes() {},
+      getProjectTriggers() { return triggers.slice(); },
+      newTrigger(handlerName) {
+        return {
+          timeBased() {
+            return {
+              everyMinutes() {
+                return {
+                  create() {
+                    const t = { getHandlerFunction: () => handlerName };
+                    triggers.push(t);
+                    return t;
+                  }
+                };
+              }
+            };
+          }
+        };
+      },
+      deleteTrigger(t) {
+        const idx = triggers.indexOf(t);
+        if (idx !== -1) triggers.splice(idx, 1);
+      }
     },
     HtmlService: {
       XFrameOptionsMode: { DEFAULT: 'DEFAULT' },
@@ -198,6 +267,10 @@ function createGasHarness(options = {}) {
     UrlFetchApp: {
       fetch(url, params) {
         const method = url.split('/').pop();
+        if (urlFetchHook) {
+          const custom = urlFetchHook(method, params);
+          if (custom) return custom;
+        }
         let body = {};
         if (method === 'getMe') {
           body = { ok: true, result: { username: propsStore.TELEGRAM_BOT_USERNAME, first_name: 'ChickurollBot' } };
@@ -207,6 +280,7 @@ function createGasHarness(options = {}) {
           body = {
             ok: true,
             result: [{
+              update_id: 100,
               message: {
                 from: { id: 999000111, is_bot: false, first_name: 'Admin' },
                 chat: { id: 999000111, type: 'private' },
@@ -216,6 +290,8 @@ function createGasHarness(options = {}) {
           };
         } else if (method === 'getChat') {
           body = { ok: true, result: { id: 999000111, type: 'private' } };
+        } else if (method === 'answerCallbackQuery') {
+          body = { ok: true, result: true };
         } else if (method === 'sendMessage') {
           const payload = JSON.parse(params.payload || '{}');
           telegramMessagesSent.push(payload);
@@ -241,7 +317,10 @@ function createGasHarness(options = {}) {
     sheetsStore,
     getLockCount: () => lockCount,
     getTelegramSent: () => telegramMessagesSent,
+    getDriveFiles: () => driveFiles,
+    getTriggers: () => triggers,
     setFaultHook: (fn) => { faultHook = fn; },
+    setUrlFetchHook: (fn) => { urlFetchHook = fn; },
     setActiveEmail: (email) => { activeUserEmail = email; }
   };
 }
@@ -396,7 +475,7 @@ test('M1: Authorization enforces default deny, token hash, and email whitelist',
  * SUITE 5: M2 PRODUCT & INVENTORY ENGINE
  * ===================================================== */
 test('M2: Product management, SKU uniqueness, validation, and inventory adjustments', () => {
-  const token = 'adm-tok-1';
+  const token = 'adm-tok-00001';
   const h = createGasHarness({
     properties: {
       ADMIN_WEB_AUTH_ENABLED: 'true',
@@ -485,7 +564,7 @@ test('M2: Product management, SKU uniqueness, validation, and inventory adjustme
  * SUITE 6: M2 CHECKOUT, IDEMPOTENCY, QRIS & ANALYTICS
  * ===================================================== */
 test('M2: End-to-end checkout, server-side pricing, QRIS verification, and analytics', () => {
-  const token = 'adm-tok-2';
+  const token = 'adm-tok-00002';
   const h = createGasHarness({
     properties: {
       ADMIN_WEB_AUTH_ENABLED: 'true',
@@ -609,7 +688,7 @@ test('M2: End-to-end checkout, server-side pricing, QRIS verification, and analy
  * SUITE 7: M2 CANCELLATION, EXPIRATION & FAULT RECOVERY
  * ===================================================== */
 test('M2: Order cancellation, expiration stock release, and partial-write fault recovery', () => {
-  const token = 'adm-tok-3';
+  const token = 'adm-tok-00003';
   const h = createGasHarness({
     properties: {
       ADMIN_WEB_AUTH_ENABLED: 'true',
@@ -683,4 +762,307 @@ test('M2: Order cancellation, expiration stock release, and partial-write fault 
   // Stock must be restored back to 10 by compensation!
   assert.equal(h.ctx.getPublicProductDetail(p1.product_id).data.stock, 10);
   assert.equal(h.getLockCount(), 0);
+});
+
+/* =====================================================
+ * SUITE 8: M1 HARDENED AUTH, SESSIONS & RATE LIMITING
+ * ===================================================== */
+test('M1 Security: Salted token hash, short-lived session, logout, and rate limiting', () => {
+  const salt = 'chickuroll-salt-2026';
+  const rawSecret = 'OwnerStrongSecret!2026';
+  const h = createGasHarness({
+    properties: {
+      ADMIN_WEB_AUTH_ENABLED: 'true',
+      ADMIN_TOKEN_SALT: salt
+    }
+  });
+  h.ctx.initializeDatabase();
+  h.propsStore.ADMIN_ACCESS_TOKEN_HASH = h.ctx.saltedHash_(rawSecret, salt);
+
+  // Login issues opaque sessionToken
+  const loginRes = h.ctx.adminLogin({ adminToken: rawSecret });
+  assert.equal(loginRes.success, true);
+  assert.ok(loginRes.data.sessionToken.length >= 32);
+
+  // Protected RPC succeeds with sessionToken
+  const sessCheck = h.ctx.adminCheckSession({ sessionToken: loginRes.data.sessionToken });
+  assert.equal(sessCheck.success, true);
+
+  // Logout invalidates sessionToken
+  h.ctx.adminLogout({ sessionToken: loginRes.data.sessionToken });
+  const afterLogout = h.ctx.adminCheckSession({ sessionToken: loginRes.data.sessionToken });
+  assert.equal(afterLogout.success, false);
+  assert.equal(afterLogout.error.code, 'UNAUTHORIZED');
+
+  // Rate limiting after 5 failed attempts
+  for (let i = 0; i < 5; i++) {
+    const fail = h.ctx.adminLogin({ adminToken: 'wrong-attempt-' + i });
+    assert.equal(fail.success, false);
+  }
+  const locked = h.ctx.adminLogin({ adminToken: rawSecret });
+  assert.equal(locked.success, false);
+  assert.equal(locked.error.code, 'RATE_LIMITED');
+});
+
+/* =====================================================
+ * SUITE 9: M2 QRIS IMAGE MANAGEMENT & IDEMPOTENCY BINDING
+ * ===================================================== */
+test('M2 QRIS Management: Upload PNG/JPEG, magic-byte validation, versioning, and checkout gate', () => {
+  const token = 'qris-admin-secret-123';
+  const h = createGasHarness({
+    properties: {
+      ADMIN_WEB_AUTH_ENABLED: 'true',
+      ADMIN_ACCESS_TOKEN_HASH: sha256(token)
+    }
+  });
+  h.ctx.initializeDatabase();
+  const auth = { adminToken: token };
+
+  // Valid PNG header bytes
+  const validPngB64 = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00]).toString('base64');
+  const up1 = h.ctx.adminUploadQrisImage(auth, {
+    fileName: 'merchant-qris.png',
+    mimeType: 'image/png',
+    base64Data: validPngB64
+  });
+  assert.equal(up1.success, true);
+  assert.equal(up1.data.version, 1);
+  assert.ok(up1.data.qrisImageUrl.includes('DRV_FILE_1'));
+
+  // Reject fake PNG (JPEG bytes labeled as image/png)
+  const fakePngB64 = Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]).toString('base64');
+  const badSig = h.ctx.adminUploadQrisImage(auth, {
+    fileName: 'fake.png',
+    mimeType: 'image/png',
+    base64Data: fakePngB64
+  });
+  assert.equal(badSig.success, false);
+  assert.equal(badSig.error.code, 'VALIDATION_ERROR');
+
+  // Reject unsupported MIME type
+  const badMime = h.ctx.adminUploadQrisImage(auth, {
+    fileName: 'bad.gif',
+    mimeType: 'image/gif',
+    base64Data: validPngB64
+  });
+  assert.equal(badMime.success, false);
+
+  // Replace with valid JPEG -> version increments to 2 & history preserved
+  const up2 = h.ctx.adminUploadQrisImage(auth, {
+    fileName: 'merchant-qris-v2.jpg',
+    mimeType: 'image/jpeg',
+    base64Data: fakePngB64
+  });
+  assert.equal(up2.success, true);
+  assert.equal(up2.data.version, 2);
+  const cfg = h.ctx.adminGetQrisConfig(auth).data;
+  assert.equal(cfg.historyCount, 1);
+
+  // Disabling QRIS blocks new checkout
+  h.ctx.adminUpdateQrisSettings(auth, { qrisEnabled: false, merchantName: 'Chickuroll Official' });
+  const p = h.ctx.adminCreateProduct(auth, {
+    sku: 'CR-QRIS', name: 'Roll', category: 'Roll', price: 20000, stock: 5
+  }).data;
+  const blockedOrder = h.ctx.submitOrder({
+    customer_name: 'Test', customer_phone: '08123456789', order_type: 'PICKUP',
+    idempotency_key: 'qris-disabled-key', items: [{ product_id: p.product_id, quantity: 1 }]
+  });
+  assert.equal(blockedOrder.success, false);
+  assert.equal(blockedOrder.error.code, 'SERVICE_UNAVAILABLE');
+});
+
+test('M2 Integrity: Idempotency key payload binding and expiry vs pending_verification race', () => {
+  const token = 'race-admin-secret-123';
+  const h = createGasHarness({
+    properties: {
+      ADMIN_WEB_AUTH_ENABLED: 'true',
+      ADMIN_ACCESS_TOKEN_HASH: sha256(token)
+    }
+  });
+  h.ctx.initializeDatabase();
+  const auth = { adminToken: token };
+
+  const p1 = h.ctx.adminCreateProduct(auth, {
+    sku: 'CR-R1', name: 'Roll 1', category: 'Roll', price: 15000, stock: 10
+  }).data;
+
+  const o1 = h.ctx.submitOrder({
+    customer_name: 'Ayu', customer_phone: '08123456789', order_type: 'PICKUP',
+    idempotency_key: 'bound-key-1', items: [{ product_id: p1.product_id, quantity: 1 }]
+  });
+  assert.equal(o1.success, true);
+
+  // Reusing same idempotency_key with different quantity -> CONFLICT
+  const mismatch = h.ctx.submitOrder({
+    customer_name: 'Ayu', customer_phone: '08123456789', order_type: 'PICKUP',
+    idempotency_key: 'bound-key-1', items: [{ product_id: p1.product_id, quantity: 3 }]
+  });
+  assert.equal(mismatch.success, false);
+  assert.equal(mismatch.error.code, 'CONFLICT');
+
+  // Customer submits payment confirmation BEFORE expiry
+  h.ctx.submitPaymentConfirmation({
+    order_number: o1.data.order.order_number,
+    lookup_token: o1.data.order.lookup_token,
+    payment_reference: 'REF-RACE-1'
+  });
+
+  // Backdate expires_at past now -> adminExpireOverdueOrders must NOT expire PENDING_VERIFICATION
+  h.ctx.dbUpdateById_('Orders', 'order_id', o1.data.order.order_id, {
+    expires_at: new Date(Date.now() - 60000).toISOString()
+  });
+  const exp = h.ctx.adminExpireOverdueOrders(auth).data;
+  assert.equal(exp.expiredCount, 0);
+  assert.equal(h.ctx.getPublicProductDetail(p1.product_id).data.stock, 9);
+});
+
+/* =====================================================
+ * SUITE 10: M3 TELEGRAM COMMANDS, NOTIFICATIONS & POLLING
+ * ===================================================== */
+test('M3 Telegram: Indonesian commands, authorization, notifications, 429 retry, and triggers', () => {
+  const token = 'tg-admin-secret-123';
+  const h = createGasHarness({
+    properties: {
+      ADMIN_WEB_AUTH_ENABLED: 'true',
+      ADMIN_ACCESS_TOKEN_HASH: sha256(token),
+      TELEGRAM_ENABLED: 'true'
+    }
+  });
+  h.ctx.initializeDatabase();
+  const auth = { adminToken: token };
+  h.ctx.adminCreateProduct(auth, { sku: 'CR-TG', name: 'TG Roll', category: 'Roll', price: 25000, stock: 3 });
+
+  // All 12 commands return non-empty Indonesian text
+  const cmds = ['/start', '/menu', '/help', '/dashboard', '/omzet', '/penjualan', '/pesanan', '/pending', '/stok', '/lowstock', '/terlaris', '/status'];
+  for (const c of cmds) {
+    const res = h.ctx.telegramHandleCommand_(c);
+    assert.ok(res && typeof res.text === 'string' && res.text.length > 0, `Command ${c} failed`);
+  }
+  assert.ok(h.ctx.telegramHandleCommand_('/menu').reply_markup.inline_keyboard.length > 0);
+
+  // Authorization check
+  assert.equal(h.ctx.telegramIsAuthorizedAdmin_({ id: 999000111, type: 'private' }, { id: 999000111, is_bot: false }), true);
+  assert.equal(h.ctx.telegramIsAuthorizedAdmin_({ id: 123456, type: 'private' }, { id: 123456, is_bot: false }), false);
+  assert.equal(h.ctx.telegramIsAuthorizedAdmin_({ id: 999000111, type: 'group' }, { id: 999000111, is_bot: false }), false);
+
+  // Polling processes authorized message, rejects unauthorized user, updates offset
+  h.setUrlFetchHook((method) => {
+    if (method === 'getUpdates') {
+      return {
+        getResponseCode: () => 200,
+        getContentText: () => JSON.stringify({
+          ok: true,
+          result: [
+            {
+              update_id: 501,
+              message: { from: { id: 999000111, is_bot: false }, chat: { id: 999000111, type: 'private' }, text: '/dashboard' }
+            },
+            {
+              update_id: 502,
+              message: { from: { id: 777777, is_bot: false }, chat: { id: 777777, type: 'private' }, text: '/omzet' }
+            }
+          ]
+        })
+      };
+    }
+    return null;
+  });
+  const pollRes = h.ctx.pollTelegramUpdates();
+  assert.equal(pollRes.processed, 1);
+  assert.equal(h.propsStore.TELEGRAM_UPDATE_OFFSET, '503');
+  h.setUrlFetchHook(null);
+
+  // Notification deduplication
+  const n1 = h.ctx.telegramNotifyEvent_('ORDER_CREATED', { order_id: 'ORD_DEDUP', order_number: 'CR-1', total: 25000 });
+  const n2 = h.ctx.telegramNotifyEvent_('ORDER_CREATED', { order_id: 'ORD_DEDUP', order_number: 'CR-1', total: 25000 });
+  assert.equal(n1.sent, true);
+  assert.equal(n2.sent, false);
+  assert.equal(n2.reason, 'Duplicate notification suppressed');
+
+  // HTTP 429 retry succeeds on second attempt
+  let attempts = 0;
+  h.setUrlFetchHook((method) => {
+    if (method === 'sendMessage') {
+      attempts++;
+      if (attempts === 1) {
+        return {
+          getResponseCode: () => 429,
+          getContentText: () => JSON.stringify({ ok: false, parameters: { retry_after: 1 } })
+        };
+      }
+    }
+    return null;
+  });
+  const retrySend = h.ctx.telegramNotifyEvent_('LOW_STOCK', { product_id: 'PRD_RETRY', name: 'Roll', stock: 2 });
+  assert.equal(retrySend.sent, true);
+  assert.equal(attempts, 2);
+  h.setUrlFetchHook(null);
+
+  // Trigger installation is idempotent
+  const t1 = h.ctx.telegramInstallPollingTrigger();
+  const t2 = h.ctx.telegramInstallPollingTrigger();
+  assert.equal(t1.alreadyExisted, false);
+  assert.equal(t2.alreadyExisted, true);
+  assert.equal(h.getTriggers().length, 1);
+  const rem = h.ctx.telegramRemovePollingTrigger();
+  assert.equal(rem.removed, 1);
+});
+
+/* =====================================================
+ * SUITE 11: M4-M6 FRONTEND SAFETY, VOICE, RECONCILIATION & BENCHMARK
+ * ===================================================== */
+test('M4-M6: HTML XSS safety, Voice incremental events, Reconciliation, Performance, and Final Verification', () => {
+  // Verify HTML files have viewport meta and no unsafe innerHTML assignment
+  for (const htmlFile of ['Index.html', 'Admin.html']) {
+    const html = fs.readFileSync(path.join(SRC_DIR, htmlFile), 'utf8');
+    assert.ok(html.includes('name="viewport"'), `${htmlFile} missing viewport meta`);
+    assert.equal(/\.innerHTML\s*=/.test(html), false, `${htmlFile} must not assign .innerHTML directly`);
+  }
+
+  const token = 'm5-admin-secret-123';
+  const h = createGasHarness({
+    properties: {
+      ADMIN_WEB_AUTH_ENABLED: 'true',
+      ADMIN_ACCESS_TOKEN_HASH: sha256(token)
+    }
+  });
+  h.ctx.initializeDatabase();
+  const auth = { adminToken: token };
+
+  const prod = h.ctx.adminCreateProduct(auth, {
+    sku: 'CR-PERF', name: 'Chickuroll Perf', category: 'Roll', price: 25000, stock: 100
+  }).data;
+
+  // Voice incremental polling ignores historical orders before sinceIso
+  const beforeIso = new Date(Date.now() + 1000).toISOString();
+  const emptyEvents = h.ctx.adminGetNewOrderEvents(auth, beforeIso).data;
+  assert.equal(emptyEvents.events.length, 0);
+
+  // Local performance benchmark (20 checkouts + 50 catalog reads)
+  const checkoutDurations = [];
+  for (let i = 0; i < 20; i++) {
+    const t0 = performance.now();
+    const res = h.ctx.submitOrder({
+      customer_name: 'Bench ' + i,
+      customer_phone: '08123456789',
+      order_type: 'PICKUP',
+      idempotency_key: 'bench-key-' + i,
+      items: [{ product_id: prod.product_id, quantity: 1 }]
+    });
+    assert.equal(res.success, true);
+    checkoutDurations.push(performance.now() - t0);
+  }
+  const avgCheckoutMs = checkoutDurations.reduce((a, b) => a + b, 0) / checkoutDurations.length;
+  assert.ok(avgCheckoutMs < 500, `Unexpectedly slow local checkout: ${avgCheckoutMs}ms`);
+
+  // System reconciliation reports healthy
+  const rec = h.ctx.adminGetSystemReconciliation(auth).data;
+  assert.equal(rec.healthy, true);
+
+  // Consolidated M1-M6 final verification passes and cleans up TEST_ record
+  const finalVer = h.ctx.runChickurollFinalVerification();
+  assert.equal(finalVer.success, true);
+  assert.equal(finalVer.status, 'CLOUD_VERIFICATION_PASS');
+  const leftoverTest = h.ctx.dbFindWhere_('Products', (p) => String(p.product_id).startsWith('TEST_'));
+  assert.equal(leftoverTest.length, 0);
 });

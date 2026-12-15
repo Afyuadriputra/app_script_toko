@@ -636,7 +636,7 @@ function salesCreateOrder(payload) {
   var lowStockAlerts = [];
 
   try {
-    // 1. Idempotency check
+    // 1. Idempotency check with cart/payload binding
     var existingOrders = dbFindWhere_('Orders', function (o) {
       return String(o.idempotency_key || '') === idempotencyKey;
     });
@@ -645,6 +645,23 @@ function salesCreateOrder(payload) {
       var prevItems = dbFindWhere_('Order_Items', function (it) {
         return it.order_id === prevOrder.order_id;
       });
+      // Verify normalized cart matches previous order
+      var prevQtyByProd = {};
+      for (var pi = 0; pi < prevItems.length; pi++) {
+        prevQtyByProd[prevItems[pi].product_id] = Number(prevItems[pi].quantity) || 0;
+      }
+      var mismatch = Object.keys(prevQtyByProd).length !== productIds.length;
+      if (!mismatch) {
+        for (var pk = 0; pk < productIds.length; pk++) {
+          if (prevQtyByProd[productIds[pk]] !== mergedMap[productIds[pk]]) {
+            mismatch = true;
+            break;
+          }
+        }
+      }
+      if (mismatch) {
+        throw SalesError_('CONFLICT', 'idempotency_key was already used for a different cart payload.');
+      }
       var prevPayments = dbFindWhere_('Payments', function (pm) {
         return pm.order_id === prevOrder.order_id;
       });
@@ -996,7 +1013,7 @@ function salesExpireOverdueOrders(actor) {
       var o = orders[i];
       if (
         o.order_status === ORDER_STATUSES_.PENDING_PAYMENT &&
-        o.payment_status !== PAYMENT_STATUSES_.PAID &&
+        (o.payment_status === PAYMENT_STATUSES_.UNPAID || o.payment_status === PAYMENT_STATUSES_.REJECTED) &&
         o.expires_at
       ) {
         var expMs = new Date(o.expires_at).getTime();
@@ -1080,7 +1097,13 @@ function salesUpdateOrderStatus(orderId, newStatus, actor) {
   }
 
   dbLog_('INFO', 'Sales', 'ORDER_STATUS_CHANGED', oid, 'New status: ' + target);
-  telegramNotifyEvent_('ORDER_STATUS_CHANGED', updated);
+  var statusEventMap = {
+    PROCESSING: 'ORDER_PROCESSING',
+    READY: 'ORDER_READY',
+    COMPLETED: 'ORDER_COMPLETED',
+    CANCELLED: 'ORDER_CANCELLED'
+  };
+  telegramNotifyEvent_(statusEventMap[target] || 'ORDER_STATUS_CHANGED', updated);
   return updated;
 }
 
@@ -1191,6 +1214,12 @@ function salesSubmitPaymentConfirmation(payload) {
   }
 
   dbLog_('INFO', 'Sales', 'PAYMENT_SUBMITTED', updatedOrder.order_id, 'Pending manual verification');
+  telegramNotifyEvent_('PAYMENT_SUBMITTED', {
+    order_id: updatedOrder.order_id,
+    order_number: updatedOrder.order_number,
+    amount: updatedOrder.total,
+    payment_reference: updatedPayment.payment_reference
+  });
   return {
     order_number: updatedOrder.order_number,
     order_status: updatedOrder.order_status,
@@ -1360,6 +1389,12 @@ function salesRejectPayment(paymentId, note, actor) {
   }
 
   dbLog_('WARN', 'Sales', 'PAYMENT_REJECTED', updatedOrder.order_id, 'Rejected by ' + (actor || 'admin'));
+  telegramNotifyEvent_('PAYMENT_REJECTED', {
+    order_id: updatedOrder.order_id,
+    order_number: updatedOrder.order_number,
+    amount: updatedPayment.amount,
+    note: updatedPayment.verification_note
+  });
   return {
     payment: updatedPayment,
     order: updatedOrder
@@ -1367,24 +1402,35 @@ function salesRejectPayment(paymentId, note, actor) {
 }
 
 /* =====================================================
- * SALES ANALYTICS FOUNDATION
+ * SALES ANALYTICS, VOICE POLLING & RECONCILIATION
  * ===================================================== */
 
 /**
- * Compute sales analytics from verified PAID payments using Asia/Jakarta daily grouping.
+ * Compute sales analytics from verified PAID payments using Asia/Jakarta boundaries.
+ * Supports optional startDate/endDate (yyyy-MM-dd) filtering.
+ * @param {Object=} params
  * @return {Object}
  */
-function salesGetAnalytics() {
+function salesGetAnalytics(params) {
+  var opts = params || {};
+  var startDate = String(opts.startDate || '').trim();
+  var endDate = String(opts.endDate || '').trim();
+
   var orders = dbReadAll_('Orders');
   var payments = dbReadAll_('Payments');
   var items = dbReadAll_('Order_Items');
   var lowStock = salesGetLowStockProducts(SALES_LOW_STOCK_THRESHOLD_);
 
-  var todayJakarta = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
+  var now = new Date();
+  var todayJakarta = Utilities.formatDate(now, 'Asia/Jakarta', 'yyyy-MM-dd');
+  var weekAgoJakarta = Utilities.formatDate(new Date(now.getTime() - 6 * 86400000), 'Asia/Jakarta', 'yyyy-MM-dd');
+  var monthPrefix = todayJakarta.slice(0, 7);
 
   var totalOrders = orders.length;
+  var paidOrders = 0;
   var pendingOrders = 0;
   var completedOrders = 0;
+  var cancelledOrders = 0;
   var paidOrderIds = {};
 
   for (var i = 0; i < orders.length; i++) {
@@ -1393,16 +1439,23 @@ function salesGetAnalytics() {
       pendingOrders++;
     } else if (o.order_status === ORDER_STATUSES_.COMPLETED) {
       completedOrders++;
+    } else if (o.order_status === ORDER_STATUSES_.CANCELLED || o.order_status === ORDER_STATUSES_.EXPIRED) {
+      cancelledOrders++;
     }
     if (o.payment_status === PAYMENT_STATUSES_.PAID) {
+      paidOrders++;
       paidOrderIds[o.order_id] = true;
     }
   }
 
   var totalVerifiedRevenue = 0;
   var todayVerifiedRevenue = 0;
+  var weeklyRevenue = 0;
+  var monthlyRevenue = 0;
+  var periodRevenue = 0;
   var pendingPaymentCount = 0;
   var countedOrderPayments = {};
+  var paidCount = 0;
 
   for (var p = 0; p < payments.length; p++) {
     var pay = payments[p];
@@ -1413,6 +1466,7 @@ function salesGetAnalytics() {
         continue;
       }
       countedOrderPayments[pay.order_id] = true;
+      paidCount++;
       var amt = Number(pay.amount) || 0;
       totalVerifiedRevenue += amt;
 
@@ -1421,6 +1475,15 @@ function salesGetAnalytics() {
         var verJakarta = Utilities.formatDate(verDate, 'Asia/Jakarta', 'yyyy-MM-dd');
         if (verJakarta === todayJakarta) {
           todayVerifiedRevenue += amt;
+        }
+        if (verJakarta >= weekAgoJakarta && verJakarta <= todayJakarta) {
+          weeklyRevenue += amt;
+        }
+        if (verJakarta.slice(0, 7) === monthPrefix) {
+          monthlyRevenue += amt;
+        }
+        if ((!startDate || verJakarta >= startDate) && (!endDate || verJakarta <= endDate)) {
+          periodRevenue += amt;
         }
       }
     }
@@ -1439,32 +1502,143 @@ function salesGetAnalytics() {
       productQtyMap[item.product_id] = {
         product_id: item.product_id,
         product_name: item.product_name,
-        quantity_sold: 0
+        quantity_sold: 0,
+        revenue: 0
       };
     }
     productQtyMap[item.product_id].quantity_sold += qty;
+    productQtyMap[item.product_id].revenue += Number(item.subtotal) || 0;
   }
 
-  var bestSellingProduct = null;
-  var prodKeys = Object.keys(productQtyMap);
-  for (var k = 0; k < prodKeys.length; k++) {
-    var entry = productQtyMap[prodKeys[k]];
-    if (!bestSellingProduct || entry.quantity_sold > bestSellingProduct.quantity_sold) {
-      bestSellingProduct = entry;
-    }
-  }
+  var bestSellingProducts = Object.keys(productQtyMap).map(function (k) {
+    return productQtyMap[k];
+  }).sort(function (a, b) {
+    return b.quantity_sold - a.quantity_sold;
+  });
+
+  var bestSellingProduct = bestSellingProducts.length > 0 ? bestSellingProducts[0] : null;
+  var averageOrderValue = paidCount > 0 ? Math.round(totalVerifiedRevenue / paidCount) : 0;
 
   return {
     timezone: 'Asia/Jakarta',
     date: todayJakarta,
     totalOrders: totalOrders,
+    paidOrders: paidOrders,
     pendingOrders: pendingOrders,
     completedOrders: completedOrders,
+    cancelledOrders: cancelledOrders,
     totalVerifiedRevenue: totalVerifiedRevenue,
     todayVerifiedRevenue: todayVerifiedRevenue,
+    weeklyRevenue: weeklyRevenue,
+    monthlyRevenue: monthlyRevenue,
+    periodRevenue: periodRevenue,
+    averageOrderValue: averageOrderValue,
     totalProductsSold: totalProductsSold,
     bestSellingProduct: bestSellingProduct,
+    bestSellingProducts: bestSellingProducts.slice(0, 5),
     lowStockProducts: lowStock,
     pendingPaymentCount: pendingPaymentCount
+  };
+}
+
+/**
+ * Lightweight incremental polling endpoint for Admin Smart Voice Notification.
+ * Returns only orders created strictly after sinceIso.
+ * @param {string=} sinceIso
+ * @return {Object}
+ */
+function salesGetNewOrderEvents(sinceIso) {
+  var serverTime = dbNowIso_();
+  var orders = dbReadAll_('Orders');
+  var sinceMs = sinceIso ? new Date(sinceIso).getTime() : 0;
+  var events = [];
+
+  if (sinceIso && !isNaN(sinceMs)) {
+    for (var i = 0; i < orders.length; i++) {
+      var o = orders[i];
+      var createdMs = o.created_at ? new Date(o.created_at).getTime() : 0;
+      if (createdMs > sinceMs) {
+        events.push({
+          order_id: o.order_id,
+          order_number: o.order_number,
+          total: Number(o.total) || 0,
+          order_status: o.order_status,
+          created_at: o.created_at
+        });
+      }
+    }
+    events.sort(function (a, b) {
+      return a.created_at < b.created_at ? -1 : 1;
+    });
+  }
+
+  return {
+    serverTime: serverTime,
+    events: events
+  };
+}
+
+/**
+ * Detect data inconsistencies across Products, Orders, Order_Items, and Payments.
+ * Read-only diagnostic; never destroys or mutates historical records.
+ * @return {Object}
+ */
+function salesGetSystemReconciliation() {
+  var products = dbReadAll_('Products');
+  var orders = dbReadAll_('Orders');
+  var items = dbReadAll_('Order_Items');
+  var payments = dbReadAll_('Payments');
+
+  var issues = [];
+
+  for (var p = 0; p < products.length; p++) {
+    if ((Number(products[p].stock) || 0) < 0) {
+      issues.push({
+        type: 'NEGATIVE_STOCK',
+        reference_id: products[p].product_id,
+        detail: 'Product ' + products[p].sku + ' has negative stock: ' + products[p].stock
+      });
+    }
+  }
+
+  var itemsByOrder = {};
+  for (var it = 0; it < items.length; it++) {
+    itemsByOrder[items[it].order_id] = true;
+  }
+  var payByOrder = {};
+  for (var pm = 0; pm < payments.length; pm++) {
+    payByOrder[payments[pm].order_id] = payments[pm];
+  }
+
+  for (var o = 0; o < orders.length; o++) {
+    var ord = orders[o];
+    if (!itemsByOrder[ord.order_id]) {
+      issues.push({
+        type: 'ORDER_MISSING_ITEMS',
+        reference_id: ord.order_id,
+        detail: 'Order ' + ord.order_number + ' has no Order_Items.'
+      });
+    }
+    if (!payByOrder[ord.order_id]) {
+      issues.push({
+        type: 'ORDER_MISSING_PAYMENT',
+        reference_id: ord.order_id,
+        detail: 'Order ' + ord.order_number + ' has no Payment record.'
+      });
+    }
+    if (ord.payment_status === PAYMENT_STATUSES_.PAID && ord.order_status === ORDER_STATUSES_.PENDING_PAYMENT) {
+      issues.push({
+        type: 'PAID_ORDER_STILL_PENDING',
+        reference_id: ord.order_id,
+        detail: 'Order ' + ord.order_number + ' is PAID but still PENDING_PAYMENT.'
+      });
+    }
+  }
+
+  return {
+    healthy: issues.length === 0,
+    issueCount: issues.length,
+    issues: issues,
+    checkedAt: dbNowIso_()
   };
 }

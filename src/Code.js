@@ -3,10 +3,15 @@
  * CHICKUROLL SMART SALES SYSTEM
  * =====================================================
  * Module  : Web Entry Point, Config, Auth & Public RPC
- * Version : 1.0.0
- * Phase   : M1/M2 - Backend Engineering & Sales Engine
+ * Version : 2.0.0
+ * Phase   : M1-M6 - Complete Backend Entry & Security
  * =====================================================
  */
+
+var AUTH_MAX_FAIL_ATTEMPTS_ = 5;
+var AUTH_LOCKOUT_SECONDS_ = 300;
+var AUTH_SESSION_TTL_SECONDS_ = 3600;
+var QRIS_MAX_IMAGE_BYTES_ = 2 * 1024 * 1024; // 2 MB
 
 /**
  * Print execution header in Apps Script logs.
@@ -43,6 +48,13 @@ function chickurollConfig_() {
 
   config.ORDER_EXPIRATION_MINUTES = String(props.getProperty('ORDER_EXPIRATION_MINUTES') || '30').trim();
   config.QRIS_IMAGE_URL = String(props.getProperty('QRIS_IMAGE_URL') || '').trim();
+  config.QRIS_ENABLED = String(props.getProperty('QRIS_ENABLED') || 'true').trim().toLowerCase();
+  config.QRIS_MERCHANT_NAME = String(props.getProperty('QRIS_MERCHANT_NAME') || '').trim();
+  config.QRIS_INSTRUCTIONS = String(
+    props.getProperty('QRIS_INSTRUCTIONS') ||
+    'Scan QRIS dan bayar sesuai nominal tagihan, lalu kirim konfirmasi pembayaran.'
+  ).trim();
+  config.QRIS_VERSION = String(props.getProperty('QRIS_VERSION') || '0').trim();
   config.ADMIN_WEB_AUTH_ENABLED = String(props.getProperty('ADMIN_WEB_AUTH_ENABLED') || 'false').trim().toLowerCase();
 
   return config;
@@ -80,6 +92,22 @@ function sha256Hex_(input) {
     hex.push(byte.length === 1 ? '0' + byte : byte);
   }
   return hex.join('');
+}
+
+/**
+ * Key-stretched salted SHA-256 hash for administrator token verification.
+ * @param {string} secret
+ * @param {string} salt
+ * @param {number=} iterations
+ * @return {string}
+ */
+function saltedHash_(secret, salt, iterations) {
+  var rounds = iterations || 100;
+  var acc = String(salt || '') + ':' + String(secret || '');
+  for (var i = 0; i < rounds; i++) {
+    acc = sha256Hex_(acc + ':' + salt);
+  }
+  return acc;
 }
 
 /**
@@ -158,15 +186,94 @@ function handleRpc_(fn, successMessage) {
 }
 
 /* =====================================================
- * AUTHORIZATION FOUNDATION (DEFAULT DENY)
+ * ADMINISTRATOR AUTHENTICATION & SESSIONS (DEFAULT DENY)
  * ===================================================== */
+
+function authGetSessionStore_() {
+  var props = PropertiesService.getScriptProperties();
+  var raw = String(props.getProperty('ADMIN_SESSIONS_JSON') || '{}');
+  try {
+    var parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function authSaveSessionStore_(store) {
+  var now = Date.now();
+  var cleaned = {};
+  var keys = Object.keys(store || {});
+  for (var i = 0; i < keys.length; i++) {
+    var entry = store[keys[i]];
+    if (entry && entry.expiresAt > now) {
+      cleaned[keys[i]] = entry;
+    }
+  }
+  PropertiesService.getScriptProperties().setProperty('ADMIN_SESSIONS_JSON', JSON.stringify(cleaned));
+}
+
+function authCheckRateLimit_() {
+  var props = PropertiesService.getScriptProperties();
+  var raw = String(props.getProperty('ADMIN_AUTH_RATE_LIMIT') || '');
+  if (!raw) return { blocked: false, count: 0 };
+  try {
+    var data = JSON.parse(raw);
+    var now = Date.now();
+    if (data.resetAt && now > data.resetAt) {
+      props.setProperty('ADMIN_AUTH_RATE_LIMIT', JSON.stringify({ count: 0, resetAt: now + AUTH_LOCKOUT_SECONDS_ * 1000 }));
+      return { blocked: false, count: 0 };
+    }
+    if ((data.count || 0) >= AUTH_MAX_FAIL_ATTEMPTS_) {
+      return { blocked: true, count: data.count, resetAt: data.resetAt };
+    }
+    return { blocked: false, count: data.count || 0 };
+  } catch (e) {
+    return { blocked: false, count: 0 };
+  }
+}
+
+function authRecordFailure_() {
+  var props = PropertiesService.getScriptProperties();
+  var now = Date.now();
+  var current = authCheckRateLimit_();
+  var nextCount = (current.count || 0) + 1;
+  props.setProperty('ADMIN_AUTH_RATE_LIMIT', JSON.stringify({
+    count: nextCount,
+    resetAt: now + AUTH_LOCKOUT_SECONDS_ * 1000
+  }));
+}
+
+function authClearFailures_() {
+  PropertiesService.getScriptProperties().setProperty('ADMIN_AUTH_RATE_LIMIT', '');
+}
+
+function authVerifyAdminSecret_(providedToken) {
+  var props = PropertiesService.getScriptProperties();
+  var expectedHash = String(props.getProperty('ADMIN_ACCESS_TOKEN_HASH') || '').trim().toLowerCase();
+  var salt = String(props.getProperty('ADMIN_TOKEN_SALT') || '').trim();
+  if (!expectedHash || !providedToken) {
+    return false;
+  }
+  if (salt) {
+    return constantTimeEquals_(saltedHash_(providedToken, salt), expectedHash);
+  }
+  // Backward-compatible SHA-256 check only for high-entropy tokens (>= 12 chars)
+  if (String(providedToken).length < 12) {
+    return false;
+  }
+  return constantTimeEquals_(sha256Hex_(providedToken), expectedHash);
+}
 
 /**
  * Verify administrator authorization on the server.
- * Never trusts frontend flags, query parameters (?page=admin), or Telegram IDs.
- * Default deny if ADMIN_WEB_AUTH_ENABLED !== 'true' or no valid identity/token matches.
+ * Supports:
+ * 1) Short-lived opaque sessionToken issued by adminLogin()
+ * 2) Verified Google Workspace email in ADMIN_EMAILS
+ * 3) Direct high-entropy adminToken (when ADMIN_WEB_AUTH_ENABLED=true)
+ * Default deny if ADMIN_WEB_AUTH_ENABLED !== 'true'.
  * @param {Object=} authContext
- * @return {Object} { authorized: boolean, actor?: string, code?: string, message?: string }
+ * @return {Object}
  */
 function authorizeAdmin_(authContext) {
   var props = PropertiesService.getScriptProperties();
@@ -180,7 +287,25 @@ function authorizeAdmin_(authContext) {
     };
   }
 
-  // 1. Check Google Workspace / active user email if available and whitelisted
+  var credVersion = String(props.getProperty('ADMIN_ACCESS_TOKEN_HASH') || '').slice(0, 12);
+
+  // 1. Check short-lived opaque session token
+  var sessionToken = authContext && authContext.sessionToken ? String(authContext.sessionToken).trim() : '';
+  if (sessionToken) {
+    var sessions = authGetSessionStore_();
+    var sessHash = sha256Hex_(sessionToken);
+    var sess = sessions[sessHash];
+    if (sess && sess.expiresAt > Date.now() && sess.credVersion === credVersion) {
+      return { authorized: true, actor: sess.actor, sessionToken: sessionToken };
+    }
+    return {
+      authorized: false,
+      code: 'UNAUTHORIZED',
+      message: 'Administrator session expired or invalid.'
+    };
+  }
+
+  // 2. Check Google Workspace active user email if available and whitelisted
   var activeEmail = '';
   try {
     activeEmail = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase();
@@ -198,15 +323,22 @@ function authorizeAdmin_(authContext) {
     }
   }
 
-  // 2. Check hashed admin access token if configured
-  var expectedHash = String(props.getProperty('ADMIN_ACCESS_TOKEN_HASH') || '').trim().toLowerCase();
+  // 3. Direct token check (rate-limited)
   var providedToken = authContext && authContext.adminToken ? String(authContext.adminToken).trim() : '';
-
-  if (expectedHash && providedToken) {
-    var providedHash = sha256Hex_(providedToken);
-    if (constantTimeEquals_(providedHash, expectedHash)) {
+  if (providedToken) {
+    var rl = authCheckRateLimit_();
+    if (rl.blocked) {
+      return {
+        authorized: false,
+        code: 'RATE_LIMITED',
+        message: 'Too many failed authentication attempts. Please wait and try again.'
+      };
+    }
+    if (authVerifyAdminSecret_(providedToken)) {
+      authClearFailures_();
       return { authorized: true, actor: activeEmail || 'admin-token' };
     }
+    authRecordFailure_();
   }
 
   dbLog_('WARN', 'Auth', 'ADMIN_AUTH_DENIED', '', 'Unauthorized admin access attempt');
@@ -215,6 +347,72 @@ function authorizeAdmin_(authContext) {
     code: 'FORBIDDEN',
     message: 'Administrator authorization failed.'
   };
+}
+
+/**
+ * Issue a short-lived opaque session token after verifying credentials.
+ * @param {Object} authContext
+ * @return {Object}
+ */
+function adminLogin(authContext) {
+  return handleRpc_(function () {
+    var props = PropertiesService.getScriptProperties();
+    var webAuthEnabled = String(props.getProperty('ADMIN_WEB_AUTH_ENABLED') || 'false').trim().toLowerCase();
+    if (webAuthEnabled !== 'true') {
+      throw SalesError_('UNAUTHORIZED', 'Administrator web authentication is disabled until configured.');
+    }
+
+    var rl = authCheckRateLimit_();
+    if (rl.blocked) {
+      throw SalesError_('RATE_LIMITED', 'Too many failed login attempts. Try again later.');
+    }
+
+    var auth = authorizeAdmin_(authContext);
+    if (!auth.authorized) {
+      throw SalesError_(auth.code || 'FORBIDDEN', auth.message || 'Authentication failed.');
+    }
+
+    var rawSessionToken = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+    var sessHash = sha256Hex_(rawSessionToken);
+    var expiresAt = Date.now() + AUTH_SESSION_TTL_SECONDS_ * 1000;
+    var credVersion = String(props.getProperty('ADMIN_ACCESS_TOKEN_HASH') || '').slice(0, 12);
+
+    var store = authGetSessionStore_();
+    store[sessHash] = {
+      actor: auth.actor,
+      expiresAt: expiresAt,
+      credVersion: credVersion
+    };
+    authSaveSessionStore_(store);
+    dbLog_('INFO', 'Auth', 'ADMIN_LOGIN', '', 'Session issued for ' + auth.actor);
+
+    return {
+      authenticated: true,
+      actor: auth.actor,
+      sessionToken: rawSessionToken,
+      expiresAt: new Date(expiresAt).toISOString()
+    };
+  }, 'Administrator authenticated');
+}
+
+/**
+ * Invalidate an active administrator session token.
+ * @param {Object} authContext
+ * @return {Object}
+ */
+function adminLogout(authContext) {
+  return handleRpc_(function () {
+    var sessionToken = authContext && authContext.sessionToken ? String(authContext.sessionToken).trim() : '';
+    if (sessionToken) {
+      var store = authGetSessionStore_();
+      var sessHash = sha256Hex_(sessionToken);
+      if (store[sessHash]) {
+        delete store[sessHash];
+        authSaveSessionStore_(store);
+      }
+    }
+    return { loggedOut: true };
+  }, 'Logged out');
 }
 
 /**
@@ -256,6 +454,177 @@ function doGet(e) {
 }
 
 /* =====================================================
+ * QRIS IMAGE & SETTINGS MANAGEMENT (ADMIN)
+ * ===================================================== */
+
+/**
+ * Validate PNG or JPEG magic bytes from decoded byte array.
+ * @param {number[]} bytes
+ * @param {string} mimeType
+ * @return {boolean}
+ */
+function validateImageSignature_(bytes, mimeType) {
+  if (!bytes || bytes.length < 3) return false;
+  var b = bytes.map(function (x) { return x < 0 ? x + 256 : x; });
+  if (mimeType === 'image/png') {
+    if (b.length < 8) return false;
+    return b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47 &&
+           b[4] === 0x0D && b[5] === 0x0A && b[6] === 0x1A && b[7] === 0x0A;
+  }
+  if (mimeType === 'image/jpeg') {
+    return b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF;
+  }
+  return false;
+}
+
+function qrisGetOrCreateFolder_() {
+  var folderName = 'CHICKUROLL_QRIS_ASSETS';
+  var folders = DriveApp.getFoldersByName(folderName);
+  if (folders.hasNext()) {
+    return folders.next();
+  }
+  return DriveApp.createFolder(folderName);
+}
+
+function qrisGetHistory_() {
+  var raw = String(PropertiesService.getScriptProperties().getProperty('QRIS_HISTORY_JSON') || '[]');
+  try {
+    var arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function adminGetQrisConfig(auth) {
+  return handleAdminRpc_(auth, function () {
+    var config = chickurollConfig_();
+    return {
+      qrisEnabled: config.QRIS_ENABLED === 'true',
+      qrisImageUrl: config.QRIS_IMAGE_URL,
+      merchantName: config.QRIS_MERCHANT_NAME,
+      instructions: config.QRIS_INSTRUCTIONS,
+      version: parseInt(config.QRIS_VERSION, 10) || 0,
+      historyCount: qrisGetHistory_().length
+    };
+  });
+}
+
+function adminUploadQrisImage(auth, payload) {
+  return handleAdminRpc_(auth, function (actor) {
+    var data = payload || {};
+    var mimeType = String(data.mimeType || '').trim().toLowerCase();
+    var base64Data = String(data.base64Data || '').trim();
+    var rawName = String(data.fileName || 'qris.png').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60);
+
+    if (mimeType !== 'image/png' && mimeType !== 'image/jpeg') {
+      throw SalesError_('VALIDATION_ERROR', 'Only PNG and JPEG images are allowed.');
+    }
+    if (!base64Data) {
+      throw SalesError_('VALIDATION_ERROR', 'Image data is required.');
+    }
+
+    var cleanB64 = base64Data.replace(/^data:image\/[a-z]+;base64,/i, '');
+    var bytes = Utilities.base64Decode(cleanB64);
+    if (bytes.length === 0 || bytes.length > QRIS_MAX_IMAGE_BYTES_) {
+      throw SalesError_('VALIDATION_ERROR', 'QRIS image must be between 1 byte and 2 MB.');
+    }
+    if (!validateImageSignature_(bytes, mimeType)) {
+      throw SalesError_('VALIDATION_ERROR', 'Invalid image file signature for ' + mimeType + '.');
+    }
+
+    var lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    var newFile = null;
+    var props = PropertiesService.getScriptProperties();
+    var prevUrl = String(props.getProperty('QRIS_IMAGE_URL') || '');
+    var prevVer = parseInt(props.getProperty('QRIS_VERSION') || '0', 10) || 0;
+
+    try {
+      var ext = mimeType === 'image/png' ? 'png' : 'jpg';
+      var safeFileName = 'qris_v' + (prevVer + 1) + '_' + Date.now() + '.' + ext;
+      var blob = Utilities.newBlob(bytes, mimeType, safeFileName);
+      var folder = qrisGetOrCreateFolder_();
+      newFile = folder.createFile(blob);
+      newFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+
+      var fileId = newFile.getId();
+      var imageUrl = 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w800';
+      var nextVer = prevVer + 1;
+
+      var history = qrisGetHistory_();
+      if (prevUrl) {
+        history.push({
+          version: prevVer,
+          url: prevUrl,
+          archivedAt: dbNowIso_()
+        });
+      }
+
+      props.setProperties({
+        QRIS_IMAGE_URL: imageUrl,
+        QRIS_FILE_ID: fileId,
+        QRIS_VERSION: String(nextVer),
+        QRIS_HISTORY_JSON: JSON.stringify(history.slice(-20))
+      });
+
+      dbLog_('INFO', 'QRIS', 'QRIS_IMAGE_UPDATED', 'v' + nextVer, 'Uploaded ' + rawName + ' by ' + actor);
+
+      return {
+        qrisImageUrl: imageUrl,
+        fileId: fileId,
+        version: nextVer
+      };
+    } catch (err) {
+      if (newFile) {
+        try { newFile.setTrashed(true); } catch (ignore) {}
+      }
+      if (err && err.isSalesError) throw err;
+      throw SalesError_('DATABASE_ERROR', 'Failed to store QRIS image cleanly.');
+    } finally {
+      lock.releaseLock();
+    }
+  }, 'QRIS image uploaded');
+}
+
+function adminUpdateQrisSettings(auth, payload) {
+  return handleAdminRpc_(auth, function (actor) {
+    var data = payload || {};
+    var props = PropertiesService.getScriptProperties();
+    var updates = {};
+
+    if (data.merchantName !== undefined) {
+      updates.QRIS_MERCHANT_NAME = String(data.merchantName || '').trim().slice(0, 100);
+    }
+    if (data.instructions !== undefined) {
+      updates.QRIS_INSTRUCTIONS = String(data.instructions || '').trim().slice(0, 400);
+    }
+    if (data.qrisEnabled !== undefined) {
+      var wantEnable = Boolean(data.qrisEnabled);
+      var currentUrl = String(props.getProperty('QRIS_IMAGE_URL') || '').trim();
+      if (wantEnable && !/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(currentUrl)) {
+        throw SalesError_('VALIDATION_ERROR', 'Cannot enable QRIS payment without a valid QRIS image.');
+      }
+      updates.QRIS_ENABLED = wantEnable ? 'true' : 'false';
+    }
+
+    if (Object.keys(updates).length > 0) {
+      props.setProperties(updates);
+      dbLog_('INFO', 'QRIS', 'QRIS_SETTINGS_UPDATED', '', 'Updated by ' + actor);
+    }
+
+    var config = chickurollConfig_();
+    return {
+      qrisEnabled: config.QRIS_ENABLED === 'true',
+      qrisImageUrl: config.QRIS_IMAGE_URL,
+      merchantName: config.QRIS_MERCHANT_NAME,
+      instructions: config.QRIS_INSTRUCTIONS,
+      version: parseInt(config.QRIS_VERSION, 10) || 0
+    };
+  }, 'QRIS settings updated');
+}
+
+/* =====================================================
  * PUBLIC CUSTOMER RPC ENDPOINTS
  * ===================================================== */
 
@@ -263,7 +632,12 @@ function getPublicConfig() {
   return handleRpc_(function () {
     var config = chickurollConfig_();
     var qrisUrl = config.QRIS_IMAGE_URL || '';
-    var qrisConfigured = /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(qrisUrl);
+    var qrisValidUrl = /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(qrisUrl);
+    var qrisConfigured = qrisValidUrl && config.QRIS_ENABLED === 'true';
+    var checkoutEnabled = config.APP_ENV === 'development'
+      ? (config.QRIS_ENABLED !== 'false')
+      : qrisConfigured;
+
     return {
       appName: config.APP_NAME,
       environment: config.APP_ENV,
@@ -271,7 +645,9 @@ function getPublicConfig() {
       orderExpirationMinutes: parseInt(config.ORDER_EXPIRATION_MINUTES, 10) || 30,
       qrisConfigured: qrisConfigured,
       qrisImageUrl: qrisConfigured ? qrisUrl : '',
-      checkoutEnabled: config.APP_ENV === 'development' || qrisConfigured
+      merchantName: config.QRIS_MERCHANT_NAME,
+      qrisInstructions: config.QRIS_INSTRUCTIONS,
+      checkoutEnabled: checkoutEnabled
     };
   });
 }
@@ -290,6 +666,14 @@ function getPublicProductDetail(productId) {
 
 function submitOrder(payload) {
   return handleRpc_(function () {
+    var config = chickurollConfig_();
+    var qrisValidUrl = /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(config.QRIS_IMAGE_URL || '');
+    if (config.QRIS_ENABLED === 'false') {
+      throw SalesError_('SERVICE_UNAVAILABLE', 'QRIS checkout is currently disabled by administrator.');
+    }
+    if (config.APP_ENV === 'production' && !qrisValidUrl) {
+      throw SalesError_('SERVICE_UNAVAILABLE', 'Merchant QRIS is not configured for production checkout.');
+    }
     return salesCreateOrder(payload);
   }, 'Order created successfully');
 }
@@ -411,9 +795,9 @@ function adminRejectPayment(auth, paymentId, note) {
   }, 'Payment rejected');
 }
 
-function adminGetSalesAnalytics(auth) {
+function adminGetSalesAnalytics(auth, params) {
   return handleAdminRpc_(auth, function () {
-    return salesGetAnalytics();
+    return salesGetAnalytics(params);
   });
 }
 
@@ -423,14 +807,57 @@ function adminGetDatabaseHealth(auth) {
   });
 }
 
+function adminGetNewOrderEvents(auth, sinceIso) {
+  return handleAdminRpc_(auth, function () {
+    return salesGetNewOrderEvents(sinceIso);
+  });
+}
+
+function adminGetSystemReconciliation(auth) {
+  return handleAdminRpc_(auth, function () {
+    return salesGetSystemReconciliation();
+  });
+}
+
+function adminGetRecentLogs(auth, limit) {
+  return handleAdminRpc_(auth, function () {
+    return dbQuery_('Logs', {
+      sortBy: 'created_at',
+      sortDir: 'desc',
+      page: 1,
+      pageSize: Math.min(100, Math.max(1, parseInt(limit, 10) || 25))
+    });
+  });
+}
+
+function adminGetTelegramHealth(auth) {
+  return handleAdminRpc_(auth, function () {
+    return telegramGetHealth();
+  });
+}
+
+function adminSendTestTelegram(auth) {
+  return handleAdminRpc_(auth, function () {
+    return telegramNotifyEvent_('SYSTEM_TEST', { message: 'Manual admin test from dashboard' }, { forceTest: true });
+  }, 'Test notification dispatched');
+}
+
+function adminInstallTelegramTrigger(auth) {
+  return handleAdminRpc_(auth, function () {
+    return telegramInstallPollingTrigger();
+  }, 'Telegram polling trigger installed');
+}
+
+function adminRemoveTelegramTrigger(auth) {
+  return handleAdminRpc_(auth, function () {
+    return telegramRemovePollingTrigger();
+  }, 'Telegram polling trigger removed');
+}
+
 /* =====================================================
- * INFRASTRUCTURE & PREFLIGHT (M0 COMPATIBLE + M1/M2)
+ * INFRASTRUCTURE & PREFLIGHT (M0 COMPATIBLE + M1-M6)
  * ===================================================== */
 
-/**
- * Integrated infrastructure preflight (M0 compatibility preserved).
- * @return {Object}
- */
 function testChickurollInfrastructure() {
   var start = Date.now();
 
@@ -492,10 +919,6 @@ function testChickurollInfrastructure() {
   };
 }
 
-/**
- * M0 Final Infrastructure Verification (preserved).
- * @return {Object}
- */
 function finalizeChickurollInfrastructure() {
   var start = Date.now();
   chickurollHeader_('CHICKUROLL FINAL INFRASTRUCTURE TEST');
@@ -601,8 +1024,7 @@ function finalizeChickurollInfrastructure() {
 }
 
 /**
- * Single public preflight function for the Apps Script editor.
- * Combines M0 infrastructure verification + M1 database initialization & schema validation.
+ * Consolidated editor preflight for M1-M2.
  * @return {Object}
  */
 function runChickurollPreflight() {
@@ -625,4 +1047,68 @@ function runChickurollPreflight() {
     databaseHealth: health,
     latency: Date.now() - start
   };
+}
+
+/**
+ * Consolidated M1-M6 owner-run cloud verification in Apps Script Editor.
+ * Runs M0, schema, health, Telegram identity, reconciliation, and safe TEST_ record check.
+ * @return {Object}
+ */
+function runChickurollFinalVerification() {
+  var start = Date.now();
+  chickurollHeader_('CHICKUROLL FINAL CLOUD VERIFICATION (M1-M6)');
+
+  var preflight = runChickurollPreflight();
+  var tgHealth = telegramGetHealth();
+  var reconciliation = salesGetSystemReconciliation();
+  var config = chickurollConfig_();
+
+  // Safe isolated TEST_ record write + cleanup
+  var testProdId = 'TEST_' + dbGenerateId_('PRD');
+  var crudOk = false;
+  try {
+    dbInsert_('Products', {
+      product_id: testProdId,
+      sku: 'TEST-SKU-' + Date.now(),
+      name: 'TEST Verification Item',
+      description: 'Safe cloud verification record',
+      category: 'Test',
+      price: 1000,
+      stock: 1,
+      image_url: '',
+      is_active: false,
+      created_at: dbNowIso_(),
+      updated_at: dbNowIso_()
+    });
+    var found = dbFindById_('Products', 'product_id', testProdId);
+    crudOk = Boolean(found && found.product_id === testProdId);
+  } finally {
+    dbDeleteTestRecord_('Products', 'product_id', testProdId);
+  }
+
+  var allOk = Boolean(
+    preflight.success &&
+    tgHealth.botConnected &&
+    crudOk &&
+    reconciliation.healthy
+  );
+
+  var report = {
+    success: allOk,
+    status: allOk ? 'CLOUD_VERIFICATION_PASS' : 'CLOUD_VERIFICATION_PARTIAL',
+    environment: config.APP_ENV,
+    timezone: config.TIMEZONE,
+    preflight: preflight.status,
+    databaseSchemaValid: preflight.databaseHealth.schemaValid,
+    telegramBotConnected: tgHealth.botConnected,
+    telegramEnabled: tgHealth.telegramEnabled,
+    qrisConfigured: Boolean(config.QRIS_IMAGE_URL),
+    adminWebAuthEnabled: config.ADMIN_WEB_AUTH_ENABLED === 'true',
+    isolatedCrudTest: crudOk,
+    reconciliation: reconciliation,
+    latency: Date.now() - start
+  };
+
+  console.log(JSON.stringify(report, null, 2));
+  return report;
 }

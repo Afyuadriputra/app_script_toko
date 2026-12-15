@@ -331,10 +331,14 @@
           <div class="card">
             <h3 style="margin-top:0;">Manajemen Gambar &amp; Pengaturan QRIS</h3>
             <p class="muted">Format: PNG atau JPEG, maksimal 2 MB. Perubahan berlaku langsung tanpa redeploy.</p>
+            <div id="qris-upload-alert" class="alert alert-err" role="alert"></div>
             <div class="row-form">
               <input type="file" id="qris-file-input" accept="image/png,image/jpeg" aria-label="Pilih gambar QRIS">
               <button type="button" id="qris-upload-btn" class="btn btn-primary btn-sm">Unggah Gambar QRIS</button>
+              <span id="qris-upload-state" class="badge badge-info">IDLE</span>
             </div>
+            <div id="qris-selected-meta" class="muted" style="margin-bottom:8px;"></div>
+            <img id="qris-local-preview" class="qris-preview" alt="Preview file QRIS terpilih" style="display:none; margin-bottom:12px;">
             <div id="qris-current-box" style="margin-bottom:14px;"></div>
             <form id="qris-settings-form">
               <div class="row-form">
@@ -498,7 +502,15 @@
           VALIDATION_ERROR: 'Input tidak valid. ' + (rawMsg || 'Periksa kembali formulir Anda.'),
           CONFLICT: 'Konflik status atau duplikasi data. Muat ulang data sebelum melanjutkan.',
           PAYMENT_VERIFICATION_REQUIRED: 'Pesanan belum dapat dikonfirmasi sebelum pembayaran diverifikasi LUNAS.',
-          REQUEST_TIMEOUT: 'Permintaan ke server melebihi batas waktu. Muat ulang untuk memeriksa status terbaru.',
+          DRIVE_PERMISSION_DENIED: 'Aplikasi belum memiliki izin menyimpan gambar ke Google Drive.',
+          STORAGE_FOLDER_UNAVAILABLE: 'Folder penyimpanan gambar tidak dapat diakses.',
+          INVALID_IMAGE_FORMAT: 'Gunakan gambar PNG atau JPEG yang valid.',
+          FILE_TOO_LARGE: 'Ukuran gambar melebihi batas 2 MB.',
+          BASE64_DECODE_FAILED: 'Gambar tidak dapat dibaca. Silakan pilih ulang file.',
+          STORAGE_WRITE_FAILED: 'Gambar belum berhasil disimpan ke Google Drive.',
+          STORAGE_VERIFICATION_FAILED: 'Gambar tersimpan tetapi belum berhasil diverifikasi.',
+          QRIS_NOT_CONFIGURED: 'Unggah gambar QRIS yang valid sebelum mengaktifkan pembayaran.',
+          REQUEST_TIMEOUT: 'Status upload atau permintaan belum dapat dipastikan. Muat ulang data sebelum mencoba kembali.',
           NETWORK_ERROR: 'Koneksi jaringan terganggu. Periksa internet Anda lalu coba kembali.'
         };
         return map[code] || rawMsg || 'Operasi belum dapat diselesaikan.';
@@ -1009,11 +1021,12 @@
       function renderQrisConfig(q) {
         var box = document.getElementById('qris-current-box');
         clearEl(box);
+        var hasValidImg = Boolean(q.qrisImageUrl);
         var info = document.createElement('div');
-        info.className = 'badge ' + (q.qrisEnabled && q.qrisImageUrl ? 'badge-ok' : 'badge-warn');
-        info.textContent = 'Versi QRIS: v' + (q.version || 0) + ' • Status: ' + (q.qrisEnabled && q.qrisImageUrl ? 'Aktif' : 'Belum Siap / Nonaktif');
+        info.className = 'badge ' + (q.qrisEnabled && hasValidImg ? 'badge-ok' : 'badge-warn');
+        info.textContent = 'Versi QRIS: v' + (q.version || 0) + ' • Status: ' + (q.qrisEnabled && hasValidImg ? 'Aktif' : (hasValidImg ? 'Tersimpan (Nonaktif)' : 'Belum Ada Gambar'));
         box.appendChild(info);
-        if (q.qrisImageUrl) {
+        if (hasValidImg) {
           var img = document.createElement('img');
           img.src = q.qrisImageUrl;
           img.alt = 'Preview QRIS Merchant';
@@ -1023,7 +1036,9 @@
         }
         document.getElementById('qris-merchant-name').value = q.merchantName || '';
         document.getElementById('qris-instructions').value = q.instructions || '';
-        document.getElementById('qris-enabled-chk').checked = Boolean(q.qrisEnabled);
+        var chk = document.getElementById('qris-enabled-chk');
+        chk.checked = Boolean(q.qrisEnabled && hasValidImg);
+        chk.disabled = !hasValidImg;
       }
 
       function renderSystemHealth(tg, rec) {
@@ -1207,17 +1222,84 @@
           .finally(function () { btn.disabled = false; });
       });
 
+      function setQrisUploadState(state, errMsg) {
+        var badge = document.getElementById('qris-upload-state');
+        badge.textContent = state;
+        badge.className = 'badge ' + (state === 'SUCCESS' ? 'badge-ok' : (state === 'ERROR' || state === 'TIMEOUT' ? 'badge-err' : (state === 'UPLOADING' || state === 'VERIFYING' ? 'badge-warn' : 'badge-info')));
+        var alertEl = document.getElementById('qris-upload-alert');
+        if (errMsg) {
+          alertEl.textContent = errMsg;
+          alertEl.classList.add('visible');
+        } else {
+          alertEl.textContent = '';
+          alertEl.classList.remove('visible');
+        }
+      }
+
+      document.getElementById('qris-file-input').addEventListener('change', function () {
+        var file = this.files && this.files[0];
+        var meta = document.getElementById('qris-selected-meta');
+        var prev = document.getElementById('qris-local-preview');
+        if (!file) {
+          meta.textContent = '';
+          prev.style.display = 'none';
+          setQrisUploadState('IDLE', '');
+          return;
+        }
+        meta.textContent = 'File: ' + file.name + ' (' + (file.type || 'unknown') + ', ' + Math.round(file.size / 1024) + ' KB)';
+        if (file.type !== 'image/png' && file.type !== 'image/jpeg') {
+          prev.style.display = 'none';
+          setQrisUploadState('ERROR', mapAdminError('INVALID_IMAGE_FORMAT'));
+          return;
+        }
+        if (file.size > 2 * 1024 * 1024) {
+          prev.style.display = 'none';
+          setQrisUploadState('ERROR', mapAdminError('FILE_TOO_LARGE'));
+          return;
+        }
+        setQrisUploadState('FILE_SELECTED', '');
+        var reader = new FileReader();
+        reader.onload = function () { prev.src = reader.result; prev.style.display = 'block'; };
+        reader.readAsDataURL(file);
+      });
+
       document.getElementById('qris-upload-btn').addEventListener('click', function () {
         var inp = document.getElementById('qris-file-input');
         var file = inp.files && inp.files[0];
-        if (!file) { showToast('Pilih File', 'Pilih gambar QRIS PNG atau JPEG.', 'warning'); return; }
-        if (file.size > 2 * 1024 * 1024) { showToast('File Terlalu Besar', 'Ukuran gambar melebihi batas 2 MB.', 'error'); return; }
+        if (!file) {
+          setQrisUploadState('ERROR', 'Pilih gambar QRIS PNG atau JPEG terlebih dahulu.');
+          return;
+        }
+        if (file.type !== 'image/png' && file.type !== 'image/jpeg') {
+          setQrisUploadState('ERROR', mapAdminError('INVALID_IMAGE_FORMAT'));
+          return;
+        }
+        if (file.size > 2 * 1024 * 1024) {
+          setQrisUploadState('ERROR', mapAdminError('FILE_TOO_LARGE'));
+          return;
+        }
         var btn = this; btn.disabled = true; btn.textContent = 'Mengunggah...';
+        setQrisUploadState('UPLOADING', '');
         var reader = new FileReader();
+        reader.onerror = function () {
+          btn.disabled = false; btn.textContent = 'Unggah Gambar QRIS';
+          setQrisUploadState('ERROR', mapAdminError('BASE64_DECODE_FAILED'));
+        };
         reader.onload = function () {
+          setQrisUploadState('VERIFYING', '');
           runAdminGas('adminUploadQrisImage', { fileName: file.name, mimeType: file.type, base64Data: reader.result })
-            .then(function () { showToast('QRIS Diperbarui', 'Gambar QRIS berhasil diunggah.', 'success'); inp.value = ''; loadDashboard(); })
-            .catch(function (err) { showToast('Upload QRIS Gagal', err.message, 'error'); })
+            .then(function () {
+              setQrisUploadState('SUCCESS', '');
+              showToast('QRIS Diperbarui', 'Gambar QRIS berhasil disimpan dan diverifikasi.', 'success');
+              inp.value = '';
+              document.getElementById('qris-selected-meta').textContent = '';
+              document.getElementById('qris-local-preview').style.display = 'none';
+              loadDashboard();
+            })
+            .catch(function (err) {
+              var isTimeout = err.message && err.message.indexOf('batas waktu') !== -1;
+              setQrisUploadState(isTimeout ? 'TIMEOUT' : 'ERROR', err.message);
+            })
             .finally(function () { btn.disabled = false; btn.textContent = 'Unggah Gambar QRIS'; });
         };
         reader.readAsDataURL(file);

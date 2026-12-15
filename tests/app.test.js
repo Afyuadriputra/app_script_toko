@@ -38,8 +38,11 @@ function createGasHarness(options = {}) {
   let telegramMessagesSent = [];
   let faultHook = options.faultHook || null;
   let urlFetchHook = options.urlFetchHook || null;
+  let driveHook = options.driveHook || null;
   const driveFolders = {};
+  const driveFoldersById = {};
   const driveFiles = [];
+  const driveFilesById = {};
   const triggers = [];
 
   function makeRange(sheetObj, row, col, numRows, numCols) {
@@ -166,6 +169,17 @@ function createGasHarness(options = {}) {
     DriveApp: {
       Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' },
       Permission: { VIEW: 'VIEW' },
+      getFolderById(id) {
+        if (driveHook) driveHook('getFolderById', id);
+        return driveFoldersById[id] || null;
+      },
+      getFileById(id) {
+        if (driveHook) {
+          const custom = driveHook('getFileById', id);
+          if (custom) return custom;
+        }
+        return driveFilesById[id] || null;
+      },
       getFoldersByName(name) {
         const list = driveFolders[name] ? [driveFolders[name]] : [];
         let idx = 0;
@@ -175,9 +189,16 @@ function createGasHarness(options = {}) {
         };
       },
       createFolder(name) {
+        if (driveHook) driveHook('createFolder', name);
+        const folderId = 'DRV_FOLDER_' + (Object.keys(driveFoldersById).length + 1);
         const folder = {
+          id: folderId,
           name,
+          trashed: false,
+          getId() { return this.id; },
+          isTrashed() { return this.trashed; },
           createFile(blob) {
+            if (driveHook) driveHook('createFile', blob);
             const fileObj = {
               id: 'DRV_FILE_' + (driveFiles.length + 1),
               name: blob.name,
@@ -186,14 +207,18 @@ function createGasHarness(options = {}) {
               trashed: false,
               sharing: null,
               getId() { return this.id; },
+              getSize() { return this.bytes ? this.bytes.length : 0; },
+              getMimeType() { return this.mimeType; },
               setSharing(acc, perm) { this.sharing = { acc, perm }; },
               setTrashed(v) { this.trashed = v; }
             };
             driveFiles.push(fileObj);
+            driveFilesById[fileObj.id] = fileObj;
             return fileObj;
           }
         };
         driveFolders[name] = folder;
+        driveFoldersById[folderId] = folder;
         return folder;
       }
     },
@@ -326,6 +351,7 @@ function createGasHarness(options = {}) {
     getTriggers: () => triggers,
     setFaultHook: (fn) => { faultHook = fn; },
     setUrlFetchHook: (fn) => { urlFetchHook = fn; },
+    setDriveHook: (fn) => { driveHook = fn; },
     setActiveEmail: (email) => { activeUserEmail = email; },
     setEffectiveEmail: (email) => { effectiveUserEmail = email; }
   };
@@ -843,7 +869,7 @@ test('M2 QRIS Management: Upload PNG/JPEG, magic-byte validation, versioning, an
     base64Data: fakePngB64
   });
   assert.equal(badSig.success, false);
-  assert.equal(badSig.error.code, 'VALIDATION_ERROR');
+  assert.equal(badSig.error.code, 'INVALID_IMAGE_FORMAT');
 
   // Reject unsupported MIME type
   const badMime = h.ctx.adminUploadQrisImage(auth, {
@@ -1247,4 +1273,95 @@ test('M6-R2 Owner Bootstrap: Zero-param runChickurollM6R2Setup and anonymous web
   assert.equal(rerun.success, true);
   assert.equal(rerun.demoSeedResult.createdProducts, 0);
   assert.equal(rerun.demoSeedResult.createdOrders, 0);
+});
+
+/* =====================================================
+ * SUITE 15: M7-R2 QRIS & PRODUCT IMAGE STORAGE HOTFIX
+ * ===================================================== */
+test('M7-R2 Storage: Verified upload, duplicate prevention, fault injection, orphan cleanup & diagnostics', () => {
+  const token = 'm7r2-storage-secret-123';
+  const h = createGasHarness({
+    properties: {
+      ADMIN_WEB_AUTH_ENABLED: 'true',
+      ADMIN_ACCESS_TOKEN_HASH: sha256(token)
+    }
+  });
+  h.ctx.initializeDatabase();
+  const auth = { adminToken: token };
+  const validPngB64 = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00]).toString('base64');
+
+  // 1. Anonymous upload rejected
+  const anonRes = h.ctx.adminUploadQrisImage({ adminToken: 'bad-token' }, { mimeType: 'image/png', base64Data: validPngB64 });
+  assert.equal(anonRes.success, false);
+  assert.equal(anonRes.error.code, 'FORBIDDEN');
+
+  // 2. Enabling QRIS without valid image returns QRIS_NOT_CONFIGURED
+  const earlyEnable = h.ctx.adminUpdateQrisSettings(auth, { qrisEnabled: true });
+  assert.equal(earlyEnable.success, false);
+  assert.equal(earlyEnable.error.code, 'QRIS_NOT_CONFIGURED');
+
+  // 3. Oversized (> 2MB) rejected with FILE_TOO_LARGE
+  const bigB64 = Buffer.alloc(2 * 1024 * 1024 + 10, 0).toString('base64');
+  const overRes = h.ctx.adminUploadQrisImage(auth, { mimeType: 'image/png', base64Data: bigB64 });
+  assert.equal(overRes.success, false);
+  assert.equal(overRes.error.code, 'FILE_TOO_LARGE');
+
+  // 4. Drive permission denied returns DRIVE_PERMISSION_DENIED
+  h.setDriveHook((op) => {
+    if (op === 'createFolder') throw new Error('You do not have permission to call DriveApp.createFolder');
+  });
+  const permRes = h.ctx.adminUploadQrisImage(auth, { mimeType: 'image/png', base64Data: validPngB64 });
+  assert.equal(permRes.success, false);
+  assert.equal(permRes.error.code, 'DRIVE_PERMISSION_DENIED');
+
+  // 5. Folder unavailable returns STORAGE_FOLDER_UNAVAILABLE
+  h.setDriveHook((op) => {
+    if (op === 'createFolder') throw new Error('Backend Drive service unavailable');
+  });
+  const folderErr = h.ctx.adminUploadQrisImage(auth, { mimeType: 'image/png', base64Data: validPngB64 });
+  assert.equal(folderErr.success, false);
+  assert.equal(folderErr.error.code, 'STORAGE_FOLDER_UNAVAILABLE');
+  h.setDriveHook(null);
+
+  // 6. Valid QRIS upload succeeds + duplicate identical upload is deduplicated
+  const up1 = h.ctx.adminUploadQrisImage(auth, { mimeType: 'image/png', base64Data: validPngB64 });
+  assert.equal(up1.success, true);
+  assert.equal(up1.data.version, 1);
+
+  const upDup = h.ctx.adminUploadQrisImage(auth, { mimeType: 'image/png', base64Data: validPngB64 });
+  assert.equal(upDup.success, true);
+  assert.equal(upDup.data.deduplicated, true);
+  assert.equal(upDup.data.version, 1);
+
+  // 7. Read-back verification failure trashes orphan file AND preserves previous v1 QRIS
+  const validJpegB64 = Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46]).toString('base64');
+  h.setDriveHook((op) => {
+    if (op === 'getFileById') {
+      return { getSize: () => 1, getMimeType: () => 'image/jpeg' }; // mismatch size!
+    }
+  });
+  const verFail = h.ctx.adminUploadQrisImage(auth, { mimeType: 'image/jpeg', base64Data: validJpegB64 });
+  assert.equal(verFail.success, false);
+  assert.equal(verFail.error.code, 'STORAGE_VERIFICATION_FAILED');
+  h.setDriveHook(null);
+
+  // Orphan file was trashed and previous QRIS v1 is preserved
+  const trashedFiles = h.getDriveFiles().filter((f) => f.trashed);
+  assert.equal(trashedFiles.length, 1);
+  assert.equal(h.ctx.adminGetQrisConfig(auth).data.version, 1);
+
+  // 8. Owner-only storage diagnostics passes and cleans up test file
+  h.setEffectiveEmail('owner@chickuroll.local');
+  h.setActiveEmail('');
+  assert.throws(() => h.ctx.runChickurollStorageDiagnostics(), /Forbidden: owner-only/);
+
+  h.setActiveEmail('owner@chickuroll.local');
+  const diag = h.ctx.runChickurollStorageDiagnostics();
+  assert.equal(diag.overallStorageStatus, 'STORAGE_DIAGNOSTIC_PASS');
+  assert.equal(diag.driveAuthorization, true);
+  assert.equal(diag.folderAccess, true);
+  assert.equal(diag.fileCreation, true);
+  assert.equal(diag.fileReadBack, true);
+  assert.equal(diag.imageIntegrity, true);
+  assert.equal(diag.testFileCleanup, true);
 });

@@ -630,64 +630,152 @@ function validateImageSignature_(bytes, mimeType) {
   return false;
 }
 
+function storageEnsureDriveV3_() {
+  if (typeof Drive === 'undefined' || !Drive || !Drive.Files || typeof Drive.Files.create !== 'function') {
+    throw SalesError_('ADVANCED_DRIVE_UNAVAILABLE', 'Advanced Drive Service (v3) belum aktif pada proyek Apps Script.');
+  }
+}
+
+function sha256BytesHex_(bytes) {
+  var raw = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes);
+  var hex = [];
+  for (var i = 0; i < raw.length; i++) {
+    var byte = (raw[i] < 0 ? raw[i] + 256 : raw[i]).toString(16);
+    hex.push(byte.length === 1 ? '0' + byte : byte);
+  }
+  return hex.join('');
+}
+
 function storageIsPermissionError_(err) {
   var msg = String(err && err.message ? err.message : err || '').toLowerCase();
   return msg.indexOf('permission') !== -1 ||
     msg.indexOf('authorization') !== -1 ||
     msg.indexOf('access denied') !== -1 ||
+    msg.indexOf('insufficient') !== -1 ||
+    msg.indexOf('403') !== -1 ||
+    msg.indexOf('401') !== -1 ||
     msg.indexOf('oauth') !== -1 ||
     msg.indexOf('required scope') !== -1;
 }
 
+function storageSanitizeApiError_(err) {
+  return String(err && err.message ? err.message : err || 'Unknown Drive API error')
+    .replace(/ya29\.[A-Za-z0-9._-]+/g, '[REDACTED_TOKEN]')
+    .slice(0, 180);
+}
+
+function storageTrashFileSafe_(fileId) {
+  if (!fileId) return false;
+  try {
+    storageEnsureDriveV3_();
+    Drive.Files.update({ trashed: true }, fileId);
+    return true;
+  } catch (ignore) {
+    return false;
+  }
+}
+
 /**
- * Get or create an app-owned asset folder using direct ID lookup (compatible with drive.file).
+ * Retrieve raw file bytes via authorized Drive v3 media endpoint.
+ * Never exposes OAuth access token to frontend.
+ * @param {string} fileId
+ * @return {number[]}
+ */
+function storageReadDriveMediaBytes_(fileId) {
+  storageEnsureDriveV3_();
+  var token = ScriptApp.getOAuthToken();
+  var url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?alt=media';
+  var res = UrlFetchApp.fetch(url, {
+    method: 'get',
+    headers: { Authorization: 'Bearer ' + token },
+    muteHttpExceptions: true
+  });
+  var code = res.getResponseCode();
+  if (code === 401 || code === 403) {
+    throw SalesError_('DRIVE_PERMISSION_DENIED', 'Aplikasi belum memiliki izin membaca gambar dari Google Drive (HTTP ' + code + ').');
+  }
+  if (code !== 200) {
+    throw SalesError_('STORAGE_VERIFICATION_FAILED', 'Gagal membaca ulang file dari Google Drive (HTTP ' + code + ').');
+  }
+  return res.getContent();
+}
+
+/**
+ * Get or create an app-managed folder using Advanced Drive Service v3 (compatible with drive.file).
+ * Never deletes existing folders; verifies folder MIME, non-trashed state, and canAddChildren.
  * @param {string} folderPropKey
  * @param {string} folderName
- * @return {GoogleAppsScript.Drive.Folder}
+ * @return {Object} Drive v3 folder metadata
  */
 function storageGetOrCreateAssetFolder_(folderPropKey, folderName) {
+  storageEnsureDriveV3_();
   var props = PropertiesService.getScriptProperties();
   var savedId = String(props.getProperty(folderPropKey) || '').trim();
 
   if (savedId) {
     try {
-      var existingFolder = DriveApp.getFolderById(savedId);
-      if (existingFolder && !existingFolder.isTrashed()) {
-        return existingFolder;
+      var existing = Drive.Files.get(savedId, {
+        fields: 'id,name,mimeType,trashed,capabilities(canAddChildren)'
+      });
+      var validFolder = Boolean(
+        existing &&
+        existing.id === savedId &&
+        existing.mimeType === 'application/vnd.google-apps.folder' &&
+        !existing.trashed &&
+        (!existing.capabilities || existing.capabilities.canAddChildren !== false)
+      );
+      if (validFolder) {
+        return existing;
       }
     } catch (err) {
       if (storageIsPermissionError_(err)) {
-        throw SalesError_('DRIVE_PERMISSION_DENIED', 'Aplikasi belum memiliki izin menyimpan gambar ke Google Drive.');
+        throw SalesError_('DRIVE_PERMISSION_DENIED', 'Aplikasi belum memiliki izin mengakses folder Google Drive.');
       }
-      // Folder deleted/inaccessible; fall through to create a new app-owned folder
+      // Folder missing/404/inaccessible; preserve old assets and create a fresh app-managed folder below
     }
   }
 
   try {
-    var created = DriveApp.createFolder(folderName);
-    props.setProperty(folderPropKey, created.getId());
-    return created;
-  } catch (err2) {
-    if (storageIsPermissionError_(err2)) {
-      throw SalesError_('DRIVE_PERMISSION_DENIED', 'Aplikasi belum memiliki izin menyimpan gambar ke Google Drive.');
+    var created = Drive.Files.create({
+      name: folderName,
+      mimeType: 'application/vnd.google-apps.folder'
+    });
+    if (!created || !created.id) {
+      throw SalesError_('FOLDER_CREATION_FAILED', 'Folder aset tidak berhasil dibuat.');
     }
-    throw SalesError_('STORAGE_FOLDER_UNAVAILABLE', 'Folder penyimpanan gambar tidak dapat diakses.');
+    var verified = Drive.Files.get(created.id, {
+      fields: 'id,name,mimeType,trashed,capabilities(canAddChildren)'
+    });
+    if (!verified || verified.id !== created.id || verified.trashed) {
+      throw SalesError_('STORAGE_FOLDER_UNAVAILABLE', 'Folder penyimpanan gambar tidak dapat diakses setelah dibuat.');
+    }
+    props.setProperty(folderPropKey, verified.id);
+    return verified;
+  } catch (err2) {
+    if (err2 && err2.isSalesError) throw err2;
+    if (storageIsPermissionError_(err2)) {
+      throw SalesError_('DRIVE_PERMISSION_DENIED', 'Aplikasi belum memiliki izin membuat folder di Google Drive.');
+    }
+    throw SalesError_('FOLDER_CREATION_FAILED', 'Folder penyimpanan gambar gagal dibuat: ' + storageSanitizeApiError_(err2));
   }
 }
 
 /**
- * Shared verified image upload helper for QRIS and Product images.
- * Validates MIME, Base64, decoded size (<=2MB), magic bytes, writes to Drive,
- * reads back to verify size & MIME, and cleans up orphan files on failure.
+ * Shared verified image upload pipeline using Advanced Drive Service v3:
+ * Validate -> Decode Base64 -> Magic bytes -> SHA-256 -> Resolve folder -> Upload ->
+ * Metadata read-back -> Binary media read-back -> SHA-256 verify -> Return.
+ * Cleans up orphan file on any post-create failure.
  * @param {Object} opts
  * @return {Object}
  */
 function storageSaveVerifiedImage_(opts) {
+  storageEnsureDriveV3_();
   var mimeType = String(opts.mimeType || '').trim().toLowerCase();
   var base64Data = String(opts.base64Data || '').trim();
   var folderPropKey = opts.folderPropKey;
   var folderName = opts.folderName;
   var filePrefix = opts.filePrefix || 'img';
+  var assetKind = opts.assetKind || 'product';
 
   if (mimeType !== 'image/png' && mimeType !== 'image/jpeg') {
     throw SalesError_('INVALID_IMAGE_FORMAT', 'Gunakan gambar PNG atau JPEG yang valid.');
@@ -714,48 +802,77 @@ function storageSaveVerifiedImage_(opts) {
     throw SalesError_('INVALID_IMAGE_FORMAT', 'Gunakan gambar PNG atau JPEG yang valid.');
   }
 
+  var expectedSha256 = sha256BytesHex_(bytes);
   var folder = storageGetOrCreateAssetFolder_(folderPropKey, folderName);
   var ext = mimeType === 'image/png' ? 'png' : 'jpg';
   var uniqueSuffix = Utilities.getUuid().replace(/-/g, '').slice(0, 8);
   var safeFileName = filePrefix + '_' + Date.now() + '_' + uniqueSuffix + '.' + ext;
 
-  var newFile = null;
+  var createdFile = null;
   try {
     var blob = Utilities.newBlob(bytes, mimeType, safeFileName);
-    newFile = folder.createFile(blob);
+    createdFile = Drive.Files.create(
+      { name: safeFileName, mimeType: mimeType, parents: [folder.id] },
+      blob,
+      { fields: 'id,name,mimeType,size' }
+    );
   } catch (writeErr) {
     if (storageIsPermissionError_(writeErr)) {
       throw SalesError_('DRIVE_PERMISSION_DENIED', 'Aplikasi belum memiliki izin menyimpan gambar ke Google Drive.');
     }
+    throw SalesError_('STORAGE_WRITE_FAILED', 'Gambar belum berhasil disimpan ke Google Drive: ' + storageSanitizeApiError_(writeErr));
+  }
+
+  if (!createdFile || !createdFile.id) {
     throw SalesError_('STORAGE_WRITE_FAILED', 'Gambar belum berhasil disimpan ke Google Drive.');
   }
 
+  var fileId = createdFile.id;
   try {
-    newFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-    var fileId = newFile.getId();
-
-    // Read-back verification
-    var readBack = DriveApp.getFileById(fileId);
-    if (!readBack || readBack.getSize() !== bytes.length || readBack.getMimeType() !== mimeType) {
-      throw SalesError_('STORAGE_VERIFICATION_FAILED', 'Gambar tersimpan tetapi belum berhasil diverifikasi.');
+    var meta = Drive.Files.get(fileId, { fields: 'id,name,mimeType,size,trashed' });
+    if (!meta || meta.trashed || Number(meta.size) !== bytes.length || meta.mimeType !== mimeType) {
+      throw SalesError_('STORAGE_VERIFICATION_FAILED', 'Metadata gambar tersimpan tidak sesuai.');
     }
 
-    var imageUrl = 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w800';
+    var readBytes = storageReadDriveMediaBytes_(fileId);
+    var actualSha256 = sha256BytesHex_(readBytes);
+    if (actualSha256 !== expectedSha256) {
+      throw SalesError_('INTEGRITY_VERIFICATION_FAILED', 'Verifikasi integritas SHA-256 gagal setelah upload.');
+    }
+
+    var assetRef = 'asset://' + assetKind + '/' + fileId;
+    var previewDataUrl = 'data:' + mimeType + ';base64,' + cleanB64;
     return {
       fileId: fileId,
-      imageUrl: imageUrl,
+      imageUrl: assetRef,
+      previewDataUrl: previewDataUrl,
       mimeType: mimeType,
       sizeBytes: bytes.length,
-      fileHandle: newFile
+      sha256: expectedSha256
     };
   } catch (verErr) {
-    try { newFile.setTrashed(true); } catch (ignore) {}
+    storageTrashFileSafe_(fileId);
     if (verErr && verErr.isSalesError) throw verErr;
     if (storageIsPermissionError_(verErr)) {
-      throw SalesError_('DRIVE_PERMISSION_DENIED', 'Aplikasi belum memiliki izin menyimpan gambar ke Google Drive.');
+      throw SalesError_('DRIVE_PERMISSION_DENIED', 'Aplikasi belum memiliki izin memverifikasi gambar di Google Drive.');
     }
     throw SalesError_('STORAGE_VERIFICATION_FAILED', 'Gambar tersimpan tetapi belum berhasil diverifikasi.');
   }
+}
+
+function isValidQrisRef_(val) {
+  var s = String(val || '').trim();
+  return /^asset:\/\/qris\/[A-Za-z0-9_-]{4,120}$/.test(s) || /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(s);
+}
+
+function storageBuildDataUrl_(fileId) {
+  storageEnsureDriveV3_();
+  var meta = Drive.Files.get(fileId, { fields: 'id,mimeType,size,trashed' });
+  if (!meta || meta.trashed || (meta.mimeType !== 'image/png' && meta.mimeType !== 'image/jpeg')) {
+    throw SalesError_('NOT_FOUND', 'Asset image not available.');
+  }
+  var bytes = storageReadDriveMediaBytes_(fileId);
+  return 'data:' + meta.mimeType + ';base64,' + Utilities.base64Encode(bytes);
 }
 
 function qrisGetHistory_() {
@@ -771,9 +888,16 @@ function qrisGetHistory_() {
 function adminGetQrisConfig(auth) {
   return handleAdminRpc_(auth, function () {
     var config = chickurollConfig_();
+    var props = PropertiesService.getScriptProperties();
+    var fileId = String(props.getProperty('QRIS_FILE_ID') || '').trim();
+    var previewUrl = config.QRIS_IMAGE_URL;
+    if (fileId && /^asset:\/\/qris\//.test(config.QRIS_IMAGE_URL)) {
+      try { previewUrl = storageBuildDataUrl_(fileId); } catch (ignore) {}
+    }
     return {
       qrisEnabled: config.QRIS_ENABLED === 'true',
-      qrisImageUrl: config.QRIS_IMAGE_URL,
+      qrisImageUrl: previewUrl,
+      qrisAssetRef: config.QRIS_IMAGE_URL,
       merchantName: config.QRIS_MERCHANT_NAME,
       instructions: config.QRIS_INSTRUCTIONS,
       version: parseInt(config.QRIS_VERSION, 10) || 0,
@@ -799,7 +923,6 @@ function adminUploadQrisImage(auth, payload) {
         throw SalesError_('INVALID_IMAGE_FORMAT', 'Gunakan gambar PNG atau JPEG yang valid.');
       }
 
-      // Prevent duplicate upload on repeated identical payload submission
       var cleanB64 = String(data.base64Data || '').replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
       var contentHash = cleanB64 ? sha256Hex_(mime + ':' + cleanB64).slice(0, 24) : '';
       var lastHash = String(props.getProperty('QRIS_LAST_IMAGE_HASH') || '');
@@ -817,7 +940,8 @@ function adminUploadQrisImage(auth, payload) {
         base64Data: data.base64Data,
         folderPropKey: 'QRIS_ASSETS_FOLDER_ID',
         folderName: 'CHICKUROLL_QRIS_ASSETS',
-        filePrefix: 'qris_v' + (prevVer + 1)
+        filePrefix: 'qris_v' + (prevVer + 1),
+        assetKind: 'qris'
       });
 
       var nextVer = prevVer + 1;
@@ -841,14 +965,16 @@ function adminUploadQrisImage(auth, payload) {
       dbLog_('INFO', 'QRIS', 'QRIS_IMAGE_UPDATED', 'v' + nextVer, 'Uploaded verified QRIS (' + stored.sizeBytes + ' bytes) by ' + actor);
 
       return {
-        qrisImageUrl: stored.imageUrl,
+        qrisImageUrl: stored.previewDataUrl,
+        qrisAssetRef: stored.imageUrl,
         fileId: stored.fileId,
         version: nextVer,
-        sizeBytes: stored.sizeBytes
+        sizeBytes: stored.sizeBytes,
+        sha256: stored.sha256
       };
     } catch (err) {
-      if (stored && stored.fileHandle) {
-        try { stored.fileHandle.setTrashed(true); } catch (ignore) {}
+      if (stored && stored.fileId) {
+        storageTrashFileSafe_(stored.fileId);
       }
       if (err && err.isSalesError) throw err;
       throw SalesError_('STORAGE_WRITE_FAILED', 'Gambar belum berhasil disimpan ke Google Drive.');
@@ -873,7 +999,7 @@ function adminUpdateQrisSettings(auth, payload) {
     if (data.qrisEnabled !== undefined) {
       var wantEnable = Boolean(data.qrisEnabled);
       var currentUrl = String(props.getProperty('QRIS_IMAGE_URL') || '').trim();
-      if (wantEnable && !/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(currentUrl)) {
+      if (wantEnable && !isValidQrisRef_(currentUrl)) {
         throw SalesError_('QRIS_NOT_CONFIGURED', 'Unggah gambar QRIS yang valid sebelum mengaktifkan pembayaran.');
       }
       updates.QRIS_ENABLED = wantEnable ? 'true' : 'false';
@@ -903,11 +1029,23 @@ function getPublicConfig() {
   return handleRpc_(function () {
     var config = chickurollConfig_();
     var qrisUrl = config.QRIS_IMAGE_URL || '';
-    var qrisValidUrl = /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(qrisUrl);
+    var qrisValidUrl = isValidQrisRef_(qrisUrl);
     var qrisConfigured = qrisValidUrl && config.QRIS_ENABLED === 'true';
     var checkoutEnabled = config.APP_ENV === 'development'
       ? (config.QRIS_ENABLED !== 'false')
       : qrisConfigured;
+
+    var resolvedQrisUrl = '';
+    if (qrisConfigured) {
+      if (/^asset:\/\/qris\//.test(qrisUrl)) {
+        var fileId = String(PropertiesService.getScriptProperties().getProperty('QRIS_FILE_ID') || '').trim();
+        if (fileId) {
+          try { resolvedQrisUrl = storageBuildDataUrl_(fileId); } catch (ignore) { resolvedQrisUrl = ''; }
+        }
+      } else {
+        resolvedQrisUrl = qrisUrl;
+      }
+    }
 
     return {
       appName: config.APP_NAME,
@@ -924,7 +1062,7 @@ function getPublicConfig() {
       timezone: config.TIMEZONE,
       orderExpirationMinutes: parseInt(config.ORDER_EXPIRATION_MINUTES, 10) || 30,
       qrisConfigured: qrisConfigured,
-      qrisImageUrl: qrisConfigured ? qrisUrl : '',
+      qrisImageUrl: resolvedQrisUrl,
       merchantName: config.QRIS_MERCHANT_NAME,
       qrisInstructions: config.QRIS_INSTRUCTIONS,
       checkoutEnabled: checkoutEnabled && config.STORE_IS_OPEN === 'true'
@@ -932,22 +1070,60 @@ function getPublicConfig() {
   });
 }
 
+function getPublicAssetImage(assetKind, refId) {
+  return handleRpc_(function () {
+    var kind = String(assetKind || '').trim().toLowerCase();
+    var id = String(refId || '').trim();
+    if (kind === 'qris') {
+      var config = chickurollConfig_();
+      if (config.QRIS_ENABLED !== 'true' || !isValidQrisRef_(config.QRIS_IMAGE_URL)) {
+        throw SalesError_('QRIS_NOT_CONFIGURED', 'QRIS tidak aktif.');
+      }
+      var qrisFileId = String(PropertiesService.getScriptProperties().getProperty('QRIS_FILE_ID') || '').trim();
+      if (!qrisFileId) throw SalesError_('NOT_FOUND', 'Gambar QRIS tidak ditemukan.');
+      return { dataUrl: storageBuildDataUrl_(qrisFileId) };
+    }
+    if (kind === 'product') {
+      if (!id) throw SalesError_('VALIDATION_ERROR', 'product_id is required.');
+      var prod = salesGetProductDetail(id, false);
+      var m = /^asset:\/\/product\/([A-Za-z0-9_-]{4,120})$/.exec(String(prod.image_url || ''));
+      if (!m) {
+        return { dataUrl: prod.image_url || '' };
+      }
+      return { dataUrl: storageBuildDataUrl_(m[1]) };
+    }
+    throw SalesError_('FORBIDDEN', 'Akses aset ditolak.');
+  });
+}
+
 function getPublicCatalog(params) {
   return handleRpc_(function () {
-    return salesGetActiveProducts(params);
+    var items = salesGetActiveProducts(params);
+    for (var i = 0; i < items.length; i++) {
+      var m = /^asset:\/\/product\/([A-Za-z0-9_-]{4,120})$/.exec(String(items[i].image_url || ''));
+      if (m) {
+        try { items[i].image_url = storageBuildDataUrl_(m[1]); } catch (ignore) { items[i].image_url = ''; }
+      }
+    }
+    return items;
   });
 }
 
 function getPublicProductDetail(productId) {
   return handleRpc_(function () {
-    return salesGetProductDetail(productId, false);
+    var prod = salesGetProductDetail(productId, false);
+    var m = /^asset:\/\/product\/([A-Za-z0-9_-]{4,120})$/.exec(String(prod.image_url || ''));
+    if (m) {
+      try { prod.image_url = storageBuildDataUrl_(m[1]); } catch (ignore) { prod.image_url = ''; }
+    }
+    return prod;
   });
 }
 
 function submitOrder(payload) {
   return handleRpc_(function () {
     var config = chickurollConfig_();
-    var qrisValidUrl = /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(config.QRIS_IMAGE_URL || '');
+    var qrisValidUrl = isValidQrisRef_(config.QRIS_IMAGE_URL || '');
     if (config.QRIS_ENABLED === 'false') {
       throw SalesError_('SERVICE_UNAVAILABLE', 'QRIS checkout is currently disabled by administrator.');
     }
@@ -1201,10 +1377,17 @@ function adminUploadProductImage(auth, payload) {
       base64Data: data.base64Data,
       folderPropKey: 'PRODUCT_ASSETS_FOLDER_ID',
       folderName: 'CHICKUROLL_PRODUCT_ASSETS',
-      filePrefix: 'prod'
+      filePrefix: 'prod',
+      assetKind: 'product'
     });
     dbLog_('INFO', 'Sales', 'PRODUCT_IMAGE_UPLOADED', stored.fileId, 'Uploaded (' + stored.sizeBytes + ' bytes) by ' + actor);
-    return { imageUrl: stored.imageUrl, fileId: stored.fileId, sizeBytes: stored.sizeBytes };
+    return {
+      imageUrl: stored.imageUrl,
+      previewDataUrl: stored.previewDataUrl,
+      fileId: stored.fileId,
+      sizeBytes: stored.sizeBytes,
+      sha256: stored.sha256
+    };
   }, 'Product image uploaded');
 }
 
@@ -1621,67 +1804,95 @@ function runChickurollM6R2Setup(options) {
 function runChickurollStorageDiagnostics() {
   assertEditorOrOwner_();
   var start = Date.now();
-  chickurollHeader_('CHICKUROLL DRIVE STORAGE DIAGNOSTICS');
+  chickurollHeader_('CHICKUROLL ADVANCED DRIVE v3 STORAGE DIAGNOSTICS');
 
   var report = {
+    storageProvider: 'AdvancedDriveService_v3',
+    advancedDriveServiceAvailable: false,
     driveAuthorization: false,
     folderAccess: false,
     fileCreation: false,
     fileReadBack: false,
-    imageIntegrity: false,
+    sha256Integrity: false,
     testFileCleanup: false,
+    qrisPathVerified: false,
+    productPathVerified: false,
     overallStorageStatus: 'FAIL',
-    failureStage: '',
+    failureStage: 'ADVANCED_DRIVE_SERVICE_AVAILABLE',
+    sanitizedErrorClassification: '',
     sanitizedRootCause: '',
     durationMs: 0
   };
 
-  // Valid 1x1 transparent PNG (not a QRIS code)
   var testPngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
-  var testFile = null;
+  var createdIds = [];
 
   try {
-    report.failureStage = 'DRIVE_AUTHORIZATION';
-    ScriptApp.requireScopes(ScriptApp.AuthMode.FULL, [
-      'https://www.googleapis.com/auth/drive.file'
-    ]);
-    report.driveAuthorization = true;
+    report.failureStage = 'ADVANCED_DRIVE_SERVICE_AVAILABLE';
+    storageEnsureDriveV3_();
+    report.advancedDriveServiceAvailable = true;
 
-    report.failureStage = 'FOLDER_ACCESS';
+    report.failureStage = 'DRIVE_API_AUTHORIZATION';
+    ScriptApp.requireScopes(ScriptApp.AuthMode.FULL, [
+      'https://www.googleapis.com/auth/drive.file',
+      'https://www.googleapis.com/auth/script.external_request'
+    ]);
+
+    // Verify actual Drive v3 API operation on QRIS & Product asset folders
+    report.failureStage = 'FOLDER_ACCESS_VERIFICATION';
     storageGetOrCreateAssetFolder_('QRIS_ASSETS_FOLDER_ID', 'CHICKUROLL_QRIS_ASSETS');
+    storageGetOrCreateAssetFolder_('PRODUCT_ASSETS_FOLDER_ID', 'CHICKUROLL_PRODUCT_ASSETS');
+    report.driveAuthorization = true;
     report.folderAccess = true;
 
-    report.failureStage = 'FILE_WRITE_AND_READBACK';
-    var stored = storageSaveVerifiedImage_({
+    report.failureStage = 'IMAGE_UPLOAD';
+    var qrisTest = storageSaveVerifiedImage_({
       mimeType: 'image/png',
       base64Data: testPngB64,
       folderPropKey: 'QRIS_ASSETS_FOLDER_ID',
       folderName: 'CHICKUROLL_QRIS_ASSETS',
-      filePrefix: 'TEST_STORAGE_DIAG'
+      filePrefix: 'TEST_QRIS_DIAG',
+      assetKind: 'qris'
     });
-    testFile = stored.fileHandle;
+    createdIds.push(qrisTest.fileId);
+
+    var prodTest = storageSaveVerifiedImage_({
+      mimeType: 'image/png',
+      base64Data: testPngB64,
+      folderPropKey: 'PRODUCT_ASSETS_FOLDER_ID',
+      folderName: 'CHICKUROLL_PRODUCT_ASSETS',
+      filePrefix: 'TEST_PROD_DIAG',
+      assetKind: 'product'
+    });
+    createdIds.push(prodTest.fileId);
+
     report.fileCreation = true;
     report.fileReadBack = true;
-    report.imageIntegrity = stored.mimeType === 'image/png' && stored.sizeBytes > 0;
+    report.sha256Integrity = Boolean(qrisTest.sha256 && prodTest.sha256 && qrisTest.sha256 === prodTest.sha256);
+    report.qrisPathVerified = Boolean(qrisTest.fileId);
+    report.productPathVerified = Boolean(prodTest.fileId);
 
-    report.failureStage = 'CLEANUP';
-    if (testFile) {
-      testFile.setTrashed(true);
-      report.testFileCleanup = true;
+    report.failureStage = 'TEST_FILE_CLEANUP';
+    var allCleaned = true;
+    for (var i = 0; i < createdIds.length; i++) {
+      if (!storageTrashFileSafe_(createdIds[i])) allCleaned = false;
+    }
+    report.testFileCleanup = allCleaned;
+
+    report.failureStage = 'FINAL_RECONCILIATION';
+    var rec = salesGetSystemReconciliation();
+    if (!rec.healthy) {
+      throw SalesError_('RECONCILIATION_WARNING', 'Reconciliation reported ' + rec.issueCount + ' issue(s).');
     }
 
     report.failureStage = '';
     report.overallStorageStatus = 'STORAGE_DIAGNOSTIC_PASS';
   } catch (err) {
-    if (testFile) {
-      try {
-        testFile.setTrashed(true);
-        report.testFileCleanup = true;
-      } catch (ignore) {}
+    for (var j = 0; j < createdIds.length; j++) {
+      storageTrashFileSafe_(createdIds[j]);
     }
-    report.sanitizedRootCause = (err && err.isSalesError)
-      ? (err.code + ': ' + err.message)
-      : String(err && err.message ? err.message : 'Unknown storage error').slice(0, 200);
+    report.sanitizedErrorClassification = (err && err.isSalesError) ? err.code : 'DRIVE_API_ERROR';
+    report.sanitizedRootCause = storageSanitizeApiError_(err);
   }
 
   report.durationMs = Date.now() - start;

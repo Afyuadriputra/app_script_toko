@@ -166,6 +166,54 @@ function createGasHarness(options = {}) {
         };
       }
     },
+    Drive: {
+      Files: {
+        create(resource, mediaBlob) {
+          if (driveHook) driveHook('Files.create', resource, mediaBlob);
+          if (resource.mimeType === 'application/vnd.google-apps.folder') {
+            const folderId = 'DRV_FOLDER_' + (Object.keys(driveFoldersById).length + 1);
+            const folder = {
+              id: folderId,
+              name: resource.name,
+              mimeType: resource.mimeType,
+              trashed: false,
+              capabilities: { canAddChildren: true }
+            };
+            driveFolders[resource.name] = folder;
+            driveFoldersById[folderId] = folder;
+            return folder;
+          }
+          const fileId = 'DRV_FILE_' + (driveFiles.length + 1);
+          const fileObj = {
+            id: fileId,
+            name: resource.name,
+            mimeType: resource.mimeType,
+            parents: resource.parents || [],
+            bytes: mediaBlob ? mediaBlob.bytes.slice() : [],
+            size: mediaBlob && mediaBlob.bytes ? mediaBlob.bytes.length : 0,
+            trashed: false
+          };
+          driveFiles.push(fileObj);
+          driveFilesById[fileId] = fileObj;
+          return fileObj;
+        },
+        get(id) {
+          if (driveHook) {
+            const custom = driveHook('Files.get', id);
+            if (custom) return custom;
+          }
+          return driveFoldersById[id] || driveFilesById[id] || null;
+        },
+        update(resource, id) {
+          if (driveHook) driveHook('Files.update', id, resource);
+          const target = driveFilesById[id] || driveFoldersById[id];
+          if (target && resource && resource.trashed !== undefined) {
+            target.trashed = Boolean(resource.trashed);
+          }
+          return target || null;
+        }
+      }
+    },
     DriveApp: {
       Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' },
       Permission: { VIEW: 'VIEW' },
@@ -229,6 +277,10 @@ function createGasHarness(options = {}) {
         const buf = Buffer.from(b64, 'base64');
         return Array.from(buf);
       },
+      base64Encode(bytes) {
+        const unsigned = (bytes || []).map((b) => (b < 0 ? b + 256 : b));
+        return Buffer.from(unsigned).toString('base64');
+      },
       newBlob(bytes, mimeType, name) {
         return { bytes, mimeType, name };
       },
@@ -247,8 +299,11 @@ function createGasHarness(options = {}) {
         return `${dd} ${mm} ${yyyy} ${hh}:${mi}:${ss}`;
       },
       computeDigest(_alg, input) {
-        const buf = crypto.createHash('sha256').update(String(input)).digest();
-        return Array.from(buf).map((b) => (b > 127 ? b - 256 : b));
+        const buf = Array.isArray(input)
+          ? Buffer.from(input.map((b) => (b < 0 ? b + 256 : b)))
+          : crypto.createHash ? Buffer.from(String(input)) : Buffer.from('');
+        const digest = crypto.createHash('sha256').update(buf).digest();
+        return Array.from(digest).map((b) => (b > 127 ? b - 256 : b));
       },
       DigestAlgorithm: { SHA_256: 'SHA_256' }
     },
@@ -260,6 +315,7 @@ function createGasHarness(options = {}) {
     ScriptApp: {
       AuthMode: { FULL: 'FULL' },
       requireScopes() {},
+      getOAuthToken() { return 'mock-oauth-token'; },
       getProjectTriggers() { return triggers.slice(); },
       newTrigger(handlerName) {
         return {
@@ -296,6 +352,22 @@ function createGasHarness(options = {}) {
     },
     UrlFetchApp: {
       fetch(url, params) {
+        if (url.indexOf('https://www.googleapis.com/drive/v3/files/') === 0) {
+          const fid = decodeURIComponent(url.split('/files/')[1].split('?')[0]);
+          if (driveHook) {
+            const customMedia = driveHook('Files.media', fid);
+            if (customMedia) return customMedia;
+          }
+          const f = driveFilesById[fid];
+          if (!f) {
+            return { getResponseCode: () => 404, getContent: () => [], getContentText: () => '{}' };
+          }
+          return {
+            getResponseCode: () => 200,
+            getContent: () => f.bytes.slice(),
+            getContentText: () => ''
+          };
+        }
         const method = url.split('/').pop();
         if (urlFetchHook) {
           const custom = urlFetchHook(method, params);
@@ -859,7 +931,8 @@ test('M2 QRIS Management: Upload PNG/JPEG, magic-byte validation, versioning, an
   });
   assert.equal(up1.success, true);
   assert.equal(up1.data.version, 1);
-  assert.ok(up1.data.qrisImageUrl.includes('DRV_FILE_1'));
+  assert.equal(up1.data.fileId, 'DRV_FILE_1');
+  assert.equal(up1.data.qrisAssetRef, 'asset://qris/DRV_FILE_1');
 
   // Reject fake PNG (JPEG bytes labeled as image/png)
   const fakePngB64 = Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]).toString('base64');
@@ -1308,36 +1381,37 @@ test('M7-R2 Storage: Verified upload, duplicate prevention, fault injection, orp
 
   // 4. Drive permission denied returns DRIVE_PERMISSION_DENIED
   h.setDriveHook((op) => {
-    if (op === 'createFolder') throw new Error('You do not have permission to call DriveApp.createFolder');
+    if (op === 'Files.create') throw new Error('Insufficient Permission (403)');
   });
   const permRes = h.ctx.adminUploadQrisImage(auth, { mimeType: 'image/png', base64Data: validPngB64 });
   assert.equal(permRes.success, false);
   assert.equal(permRes.error.code, 'DRIVE_PERMISSION_DENIED');
 
-  // 5. Folder unavailable returns STORAGE_FOLDER_UNAVAILABLE
+  // 5. Folder creation failure returns FOLDER_CREATION_FAILED
   h.setDriveHook((op) => {
-    if (op === 'createFolder') throw new Error('Backend Drive service unavailable');
+    if (op === 'Files.create') throw new Error('Backend Drive service unavailable');
   });
   const folderErr = h.ctx.adminUploadQrisImage(auth, { mimeType: 'image/png', base64Data: validPngB64 });
   assert.equal(folderErr.success, false);
-  assert.equal(folderErr.error.code, 'STORAGE_FOLDER_UNAVAILABLE');
+  assert.equal(folderErr.error.code, 'FOLDER_CREATION_FAILED');
   h.setDriveHook(null);
 
   // 6. Valid QRIS upload succeeds + duplicate identical upload is deduplicated
   const up1 = h.ctx.adminUploadQrisImage(auth, { mimeType: 'image/png', base64Data: validPngB64 });
   assert.equal(up1.success, true);
   assert.equal(up1.data.version, 1);
+  assert.ok(up1.data.qrisImageUrl.startsWith('data:image/png;base64,'));
 
   const upDup = h.ctx.adminUploadQrisImage(auth, { mimeType: 'image/png', base64Data: validPngB64 });
   assert.equal(upDup.success, true);
   assert.equal(upDup.data.deduplicated, true);
   assert.equal(upDup.data.version, 1);
 
-  // 7. Read-back verification failure trashes orphan file AND preserves previous v1 QRIS
+  // 7. Read-back metadata verification failure trashes orphan file AND preserves previous v1 QRIS
   const validJpegB64 = Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46]).toString('base64');
-  h.setDriveHook((op) => {
-    if (op === 'getFileById') {
-      return { getSize: () => 1, getMimeType: () => 'image/jpeg' }; // mismatch size!
+  h.setDriveHook((op, id) => {
+    if (op === 'Files.get' && String(id).startsWith('DRV_FILE_')) {
+      return { id, size: 1, mimeType: 'image/jpeg', trashed: false };
     }
   });
   const verFail = h.ctx.adminUploadQrisImage(auth, { mimeType: 'image/jpeg', base64Data: validJpegB64 });
@@ -1350,7 +1424,7 @@ test('M7-R2 Storage: Verified upload, duplicate prevention, fault injection, orp
   assert.equal(trashedFiles.length, 1);
   assert.equal(h.ctx.adminGetQrisConfig(auth).data.version, 1);
 
-  // 8. Owner-only storage diagnostics passes and cleans up test file
+  // 8. Owner-only storage diagnostics passes and cleans up test files
   h.setEffectiveEmail('owner@chickuroll.local');
   h.setActiveEmail('');
   assert.throws(() => h.ctx.runChickurollStorageDiagnostics(), /Forbidden: owner-only/);
@@ -1358,10 +1432,74 @@ test('M7-R2 Storage: Verified upload, duplicate prevention, fault injection, orp
   h.setActiveEmail('owner@chickuroll.local');
   const diag = h.ctx.runChickurollStorageDiagnostics();
   assert.equal(diag.overallStorageStatus, 'STORAGE_DIAGNOSTIC_PASS');
+  assert.equal(diag.advancedDriveServiceAvailable, true);
   assert.equal(diag.driveAuthorization, true);
   assert.equal(diag.folderAccess, true);
   assert.equal(diag.fileCreation, true);
   assert.equal(diag.fileReadBack, true);
-  assert.equal(diag.imageIntegrity, true);
+  assert.equal(diag.sha256Integrity, true);
   assert.equal(diag.testFileCleanup, true);
+});
+
+/* =====================================================
+ * SUITE 16: M7-R2.1 ADVANCED DRIVE v3 INTEGRITY, RECOVERY & DELIVERY
+ * ===================================================== */
+test('M7-R2.1 Drive v3: Missing service, SHA-256 mismatch, folder recovery & controlled asset delivery', () => {
+  const token = 'm7r21-drive-secret-123';
+  const h = createGasHarness({
+    properties: {
+      ADMIN_WEB_AUTH_ENABLED: 'true',
+      ADMIN_ACCESS_TOKEN_HASH: sha256(token)
+    }
+  });
+  h.ctx.initializeDatabase();
+  const auth = { adminToken: token };
+  const validPngB64 = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00]).toString('base64');
+
+  // 1. Missing/corrupted binary read-back (SHA-256 mismatch) trashes orphan file
+  h.setDriveHook((op) => {
+    if (op === 'Files.media') {
+      return {
+        getResponseCode: () => 200,
+        getContent: () => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x99, 0x99], // corrupted!
+        getContentText: () => ''
+      };
+    }
+  });
+  const shaFail = h.ctx.adminUploadQrisImage(auth, { mimeType: 'image/png', base64Data: validPngB64 });
+  assert.equal(shaFail.success, false);
+  assert.equal(shaFail.error.code, 'INTEGRITY_VERIFICATION_FAILED');
+  assert.equal(h.getDriveFiles().filter((f) => f.trashed).length, 1);
+  h.setDriveHook(null);
+
+  // 2. Inaccessible existing folder triggers non-destructive recovery to new folder
+  h.propsStore.QRIS_ASSETS_FOLDER_ID = 'DRV_FOLDER_MISSING_999';
+  const recoveredUp = h.ctx.adminUploadQrisImage(auth, { mimeType: 'image/png', base64Data: validPngB64 });
+  assert.equal(recoveredUp.success, true);
+  assert.notEqual(h.propsStore.QRIS_ASSETS_FOLDER_ID, 'DRV_FOLDER_MISSING_999');
+
+  // 3. Controlled asset delivery: QRIS & active product allowed, arbitrary file rejected
+  h.ctx.adminUpdateQrisSettings(auth, { qrisEnabled: true });
+  const qrisAsset = h.ctx.getPublicAssetImage('qris', '');
+  assert.equal(qrisAsset.success, true);
+  assert.ok(qrisAsset.data.dataUrl.startsWith('data:image/png;base64,'));
+
+  const arbAsset = h.ctx.getPublicAssetImage('arbitrary', recoveredUp.data.fileId);
+  assert.equal(arbAsset.success, false);
+  assert.equal(arbAsset.error.code, 'FORBIDDEN');
+
+  // Product image upload + public catalog resolution
+  const prodImg = h.ctx.adminUploadProductImage(auth, { mimeType: 'image/png', base64Data: validPngB64 });
+  assert.equal(prodImg.success, true);
+  const prod = h.ctx.adminCreateProduct(auth, {
+    sku: 'CR-IMG-1', name: 'Roll With Photo', category: 'Roll', price: 20000, stock: 5, image_url: prodImg.data.imageUrl
+  }).data;
+  const pubCat = h.ctx.getPublicCatalog({}).data;
+  assert.ok(pubCat[0].image_url.startsWith('data:image/png;base64,'));
+
+  // 4. Missing Advanced Drive Service reports ADVANCED_DRIVE_UNAVAILABLE
+  h.ctx.Drive = undefined;
+  const noDrive = h.ctx.adminUploadProductImage(auth, { mimeType: 'image/png', base64Data: validPngB64 });
+  assert.equal(noDrive.success, false);
+  assert.equal(noDrive.error.code, 'ADVANCED_DRIVE_UNAVAILABLE');
 });

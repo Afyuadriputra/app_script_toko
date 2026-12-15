@@ -82,6 +82,9 @@ function salesValidateImageUrl_(url) {
   if (!s) {
     return '';
   }
+  if (/^asset:\/\/product\/[A-Za-z0-9_-]{4,120}$/.test(s)) {
+    return s;
+  }
   if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(s)) {
     throw SalesError_('VALIDATION_ERROR', 'Invalid image_url format.');
   }

@@ -502,13 +502,16 @@
           VALIDATION_ERROR: 'Input tidak valid. ' + (rawMsg || 'Periksa kembali formulir Anda.'),
           CONFLICT: 'Konflik status atau duplikasi data. Muat ulang data sebelum melanjutkan.',
           PAYMENT_VERIFICATION_REQUIRED: 'Pesanan belum dapat dikonfirmasi sebelum pembayaran diverifikasi LUNAS.',
+          ADVANCED_DRIVE_UNAVAILABLE: 'Layanan Advanced Drive (v3) belum aktif pada proyek Apps Script.',
           DRIVE_PERMISSION_DENIED: 'Aplikasi belum memiliki izin menyimpan gambar ke Google Drive.',
           STORAGE_FOLDER_UNAVAILABLE: 'Folder penyimpanan gambar tidak dapat diakses.',
+          FOLDER_CREATION_FAILED: 'Folder penyimpanan gambar gagal dibuat di Google Drive.',
           INVALID_IMAGE_FORMAT: 'Gunakan gambar PNG atau JPEG yang valid.',
           FILE_TOO_LARGE: 'Ukuran gambar melebihi batas 2 MB.',
           BASE64_DECODE_FAILED: 'Gambar tidak dapat dibaca. Silakan pilih ulang file.',
           STORAGE_WRITE_FAILED: 'Gambar belum berhasil disimpan ke Google Drive.',
           STORAGE_VERIFICATION_FAILED: 'Gambar tersimpan tetapi belum berhasil diverifikasi.',
+          INTEGRITY_VERIFICATION_FAILED: 'Verifikasi integritas SHA-256 gambar gagal setelah upload.',
           QRIS_NOT_CONFIGURED: 'Unggah gambar QRIS yang valid sebelum mengaktifkan pembayaran.',
           REQUEST_TIMEOUT: 'Status upload atau permintaan belum dapat dipastikan. Muat ulang data sebelum mencoba kembali.',
           NETWORK_ERROR: 'Koneksi jaringan terganggu. Periksa internet Anda lalu coba kembali.'
@@ -923,12 +926,17 @@
         list.forEach(function (p) {
           var tr = document.createElement('tr');
           var tdImg = document.createElement('td');
-          if (p.image_url) {
+          if (p.image_url && p.image_url.indexOf('asset://') !== 0) {
             var img = document.createElement('img');
             img.src = p.image_url;
             img.alt = p.name;
             img.className = 'prod-thumb';
             tdImg.appendChild(img);
+          } else if (p.image_url && p.image_url.indexOf('asset://') === 0) {
+            var sp = document.createElement('span');
+            sp.className = 'badge badge-ok';
+            sp.textContent = 'Drive';
+            tdImg.appendChild(sp);
           } else {
             var span = document.createElement('span');
             span.className = 'muted';

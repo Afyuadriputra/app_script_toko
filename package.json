@@ -5,10 +5,14 @@
   "main": "index.js",
   "scripts": {
     "check": "node -e \"const fs=require('fs'),vm=require('vm');['src/Code.js','src/Database.js','src/Sales.js','src/Telegram.js'].forEach(f=>new vm.Script(fs.readFileSync(f,'utf8'),{filename:f}));console.log('Syntax check PASS')\"",
-    "test": "node --test tests/app.test.js"
+    "test": "node --test tests/app.test.js",
+    "test:browser": "node --test tests/browser.test.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs"
+  "type": "commonjs",
+  "devDependencies": {
+    "playwright-core": "^1.66.0"
+  }
 }

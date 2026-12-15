@@ -6,257 +6,434 @@
   <title>CHICKUROLL Admin Dashboard</title>
   <style>
     :root {
-      --bg: #f1f5f9;
-      --surface: #ffffff;
-      --ink: #0f172a;
-      --muted: #64748b;
-      --nori: #13203b;
-      --teriyaki: #c2410c;
-      --border: #cbd5e1;
-      --ok: #15803d;
-      --err: #b91c1c;
+      --color-primary: #B91C1C;
+      --color-primary-hover: #991B1B;
+      --color-accent: #F59E0B;
+      --color-bg: #FAF8F5;
+      --color-surface: #FFFFFF;
+      --color-surface-alt: #F5F2EC;
+      --color-text: #1C1917;
+      --color-text-secondary: #57534E;
+      --color-border: #E7E5E4;
+      --color-success: #15803D;
+      --color-success-bg: #DCFCE7;
+      --color-warning: #B45309;
+      --color-warning-bg: #FEF3C7;
+      --color-error: #B91C1C;
+      --color-error-bg: #FEE2E2;
+      --color-info: #1D4ED8;
+      --color-info-bg: #DBEAFE;
+
+      --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
+      --sp-6: 24px; --sp-8: 32px;
+      --radius-sm: 6px; --radius-md: 10px; --radius-lg: 14px; --radius-pill: 999px;
+      --shadow-sm: 0 1px 2px rgba(28, 25, 23, 0.06);
+      --shadow-md: 0 6px 16px rgba(28, 25, 23, 0.10);
+      --shadow-lg: 0 14px 32px rgba(28, 25, 23, 0.16);
+      --dur-press: 100ms; --dur-hover: 150ms; --dur-toast: 220ms;
+      --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+      --z-header: 20; --z-sidebar: 30; --z-modal: 50; --z-toast: 60;
     }
-    * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; overflow-x: hidden; background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
-    header { background: var(--nori); color: #fff; padding: 14px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
-    header h1 { margin: 0; font-size: 1.15rem; }
-    .container { max-width: 1220px; margin: 18px auto 60px; padding: 0 16px; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
-    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
-    .tab-btn { background: #e2e8f0; color: var(--ink); border: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; }
-    .tab-btn.active { background: var(--nori); color: #fff; }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; overflow-x: hidden;
+      background: var(--color-bg); color: var(--color-text);
+      font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      font-size: 15px; line-height: 1.5;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+    }
+    .skip-link { position: absolute; left: -9999px; top: 8px; z-index: 100; background: var(--color-text); color: #fff; padding: 8px 14px; border-radius: var(--radius-sm); text-decoration: none; }
+    .skip-link:focus { left: 12px; }
+    :focus-visible { outline: 3px solid var(--color-accent); outline-offset: 2px; }
+
+    .offline-banner { background: var(--color-warning-bg); color: var(--color-warning); border-bottom: 1px solid #FCD34D; padding: 8px 16px; text-align: center; font-weight: 600; display: none; }
+
+    /* Buttons & Inputs */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      min-height: 44px; padding: 8px 14px; border-radius: var(--radius-md);
+      border: 1px solid transparent; font: inherit; font-weight: 700; cursor: pointer;
+      touch-action: manipulation; transition: background-color var(--dur-hover) var(--ease), transform var(--dur-press) var(--ease);
+    }
+    .btn:active:not(:disabled) { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--color-primary); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--color-primary-hover); }
+    .btn-secondary { background: var(--color-surface-alt); color: var(--color-text); border-color: var(--color-border); }
+    .btn-secondary:hover:not(:disabled) { background: #EBE6DC; }
+    .btn-outline { background: transparent; color: var(--color-text); border-color: var(--color-border); }
+    .btn-success { background: var(--color-success); color: #fff; }
+    .btn-danger { background: var(--color-error); color: #fff; }
+    .btn-sm { min-height: 36px; padding: 6px 12px; font-size: 0.84rem; }
+
+    .input, .select, .textarea {
+      min-height: 44px; padding: 8px 12px; border-radius: var(--radius-md);
+      border: 1px solid var(--color-border); background: var(--color-surface);
+      color: var(--color-text); font: inherit;
+    }
+    .input[aria-invalid="true"] { border-color: var(--color-error); background: #FFF5F5; }
+    .field-error { color: var(--color-error); font-size: 0.8rem; margin-top: 4px; display: none; font-weight: 600; }
+    .field-error.visible { display: block; }
+    .muted { color: var(--color-text-secondary); font-size: 0.85rem; }
+
+    .badge { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: var(--radius-pill); font-size: 0.75rem; font-weight: 700; }
+    .badge-ok { background: var(--color-success-bg); color: var(--color-success); }
+    .badge-warn { background: var(--color-warning-bg); color: var(--color-warning); }
+    .badge-err { background: var(--color-error-bg); color: var(--color-error); }
+    .badge-info { background: var(--color-info-bg); color: var(--color-info); }
+
+    /* Login Layout */
+    .login-shell { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: var(--sp-4); }
+    .login-card { width: 100%; max-width: 420px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: var(--sp-6); box-shadow: var(--shadow-md); }
+    .brand-row { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-4); }
+    .brand-mark { width: 42px; height: 42px; border-radius: var(--radius-md); background: var(--color-primary); color: #fff; display: flex; align-items: center; justify-content: center; }
+
+    /* Dashboard Shell */
+    .app-shell { display: none; min-height: 100vh; }
+    .app-shell.active { display: grid; grid-template-columns: 248px minmax(0, 1fr); }
+    @media (max-width: 960px) { .app-shell.active { grid-template-columns: 1fr; } }
+
+    .sidebar {
+      background: var(--color-surface); border-right: 1px solid var(--color-border);
+      padding: var(--sp-4); display: flex; flex-direction: column; justify-content: space-between;
+    }
+    @media (max-width: 960px) {
+      .sidebar {
+        position: fixed; left: 0; top: 0; bottom: 0; width: 260px; z-index: var(--z-sidebar);
+        transform: translateX(-100%); transition: transform 220ms var(--ease); box-shadow: var(--shadow-lg);
+      }
+      .sidebar.open { transform: translateX(0); }
+    }
+    .nav-list { display: flex; flex-direction: column; gap: 6px; margin-top: var(--sp-4); }
+    .nav-item {
+      width: 100%; text-align: left; justify-content: flex-start; min-height: 44px;
+      padding: 10px 12px; border-radius: var(--radius-md); border: none;
+      background: transparent; color: var(--color-text); font: inherit; font-weight: 600; cursor: pointer;
+    }
+    .nav-item:hover { background: var(--color-surface-alt); }
+    .nav-item.active { background: var(--color-primary); color: #fff; }
+
+    .main-area { display: flex; flex-direction: column; min-width: 0; }
+    .topbar {
+      position: sticky; top: 0; z-index: var(--z-header);
+      background: var(--color-surface); border-bottom: 1px solid var(--color-border);
+      padding: var(--sp-3) var(--sp-4); display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap;
+    }
+    .mobile-menu-btn { display: none; }
+    @media (max-width: 960px) { .mobile-menu-btn { display: inline-flex; } }
+
+    .content-pad { padding: var(--sp-4); max-width: 1200px; width: 100%; margin: 0 auto; }
     .tab-panel { display: none; }
     .tab-panel.active { display: block; }
-    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 16px; }
-    .stat-box { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
-    .stat-box .val { font-size: 1.3rem; font-weight: 700; color: var(--nori); margin-top: 4px; }
-    .muted { color: var(--muted); font-size: 0.85rem; }
-    input, select, textarea, button { font: inherit; padding: 8px 11px; border-radius: 6px; border: 1px solid var(--border); }
-    button { background: var(--nori); color: #fff; border: none; cursor: pointer; font-weight: 600; }
-    button:disabled { opacity: 0.55; cursor: not-allowed; }
-    button.ok { background: var(--ok); }
-    button.danger { background: var(--err); }
-    button.secondary { background: #475569; }
+
+    .card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: var(--sp-4); margin-bottom: var(--sp-4); box-shadow: var(--shadow-sm); }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: var(--sp-3); margin-bottom: var(--sp-4); }
+    .kpi-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: var(--sp-3); }
+    .kpi-val { font-size: 1.35rem; font-weight: 800; color: var(--color-text); margin-top: 4px; }
+
+    .row-form { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; margin-bottom: var(--sp-3); }
+    .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-    th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    .status-msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; display: none; }
-    .status-msg.ok { display: block; background: #dcfce7; color: var(--ok); }
-    .status-msg.err { display: block; background: #fee2e2; color: var(--err); }
-    .row-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
-    .qris-preview { max-width: 220px; border: 1px solid var(--border); border-radius: 8px; margin-top: 8px; }
-    .voice-banner { background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; display: none; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--color-border); vertical-align: middle; }
+    th { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-secondary); }
+
+    .alert { padding: var(--sp-3); border-radius: var(--radius-md); margin-bottom: var(--sp-3); font-size: 0.9rem; display: none; border: 1px solid transparent; }
+    .alert.visible { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .alert-warn { background: var(--color-warning-bg); color: var(--color-warning); border-color: #FCD34D; }
+    .alert-err { background: var(--color-error-bg); color: var(--color-error); border-color: #FCA5A5; }
+
+    .qris-preview { max-width: 220px; border: 1px solid var(--color-border); border-radius: var(--radius-md); margin-top: 8px; }
+    .prod-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: var(--radius-sm); border: 1px solid var(--color-border); background: var(--color-surface-alt); }
+
+    /* Modal & Toast */
+    .backdrop { position: fixed; inset: 0; background: rgba(28, 25, 23, 0.5); z-index: calc(var(--z-sidebar) - 1); display: none; }
+    .backdrop.open { display: block; }
+    .modal-wrap { position: fixed; inset: 0; z-index: var(--z-modal); display: none; align-items: center; justify-content: center; padding: var(--sp-4); background: rgba(28, 25, 23, 0.52); }
+    .modal-wrap.open { display: flex; }
+    .modal-card { background: var(--color-surface); border-radius: var(--radius-lg); max-width: 500px; width: 100%; padding: var(--sp-4); box-shadow: var(--shadow-lg); max-height: 90vh; overflow-y: auto; }
+
+    .toast-region { position: fixed; top: 68px; right: var(--sp-4); z-index: var(--z-toast); display: flex; flex-direction: column; gap: 8px; max-width: min(360px, calc(100vw - 32px)); }
+    .toast { background: var(--color-surface); border: 1px solid var(--color-border); border-left: 4px solid var(--color-info); border-radius: var(--radius-md); padding: var(--sp-3); box-shadow: var(--shadow-md); display: flex; justify-content: space-between; gap: 8px; }
+    .toast-success { border-left-color: var(--color-success); }
+    .toast-error { border-left-color: var(--color-error); }
+    .toast-warning { border-left-color: var(--color-warning); }
   </style>
 </head>
 <body>
-  <header>
-    <h1>CHICKUROLL Admin Dashboard</h1>
-    <div style="display:flex; align-items:center; gap:10px;">
-      <span id="sync-status" class="muted" style="color:#cbd5e1;">Idle</span>
-      <span id="admin-actor" class="muted" style="color:#cbd5e1;">Belum login</span>
-    </div>
-  </header>
+  <a href="#admin-main" class="skip-link">Lewati ke konten utama</a>
+  <div id="offline-banner" class="offline-banner" role="alert">Koneksi internet terputus. Operasi admin ditangguhkan hingga koneksi kembali normal.</div>
 
-  <main class="container">
-    <div id="admin-msg" class="status-msg" role="status" aria-live="polite"></div>
-    <div id="voice-fallback-banner" class="voice-banner"></div>
-
-    <section id="auth-gate" class="card" style="max-width:440px; margin:24px auto;">
-      <h3 style="margin-top:0;">CHICKUROLL Admin Login</h3>
-      <p class="muted">Masuk menggunakan akun administrator yang telah diprovisioning. Sesi menggunakan token sementara dan tidak menyimpan password di browser.</p>
-      <form id="login-form">
-        <div style="margin-bottom:10px;">
-          <label for="admin-username-input" class="muted" style="display:block; margin-bottom:4px;">Username</label>
-          <input type="text" id="admin-username-input" placeholder="admin" value="admin" required autocomplete="username" style="width:100%;">
+  <!-- LOGIN VIEW -->
+  <section id="auth-gate" class="login-shell" aria-label="Login Administrator">
+    <div class="login-card">
+      <div class="brand-row">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/><path d="M12 22V12"/></svg>
         </div>
-        <div style="margin-bottom:12px;">
-          <label for="admin-token-input" class="muted" style="display:block; margin-bottom:4px;">Password</label>
-          <div style="display:flex; gap:6px;">
-            <input type="password" id="admin-token-input" placeholder="Masukkan password" required autocomplete="current-password" style="flex:1;">
-            <button type="button" id="toggle-pw-btn" class="secondary" aria-label="Tampilkan atau sembunyikan password">Tampilkan</button>
-          </div>
+        <div>
+          <h1 style="margin:0; font-size:1.15rem;">CHICKUROLL Admin</h1>
+          <div class="muted">Dashboard Manajemen Penjualan</div>
         </div>
-        <button type="submit" id="login-btn" style="width:100%;">Masuk Dashboard</button>
-      </form>
-    </section>
-
-    <div id="dashboard-content" style="display:none;">
-      <div id="pw-change-banner" class="voice-banner" style="display:none;">Peringatan Keamanan: Anda masih menggunakan password sementara. Segera ganti password di tab "Telegram, Voice &amp; Sistem".</div>
-      <div class="row-form">
-        <button type="button" id="refresh-all-btn">Refresh Semua</button>
-        <button type="button" id="expire-orders-btn" class="secondary">Proses Pesanan Kedaluwarsa</button>
-        <button type="button" id="voice-enable-btn" class="secondary">Aktifkan Smart Voice</button>
-        <button type="button" id="logout-btn" class="danger">Logout</button>
       </div>
 
-      <nav class="tabs" role="tablist">
-        <button type="button" class="tab-btn active" data-tab="tab-dashboard">Dashboard &amp; Analitik</button>
-        <button type="button" class="tab-btn" data-tab="tab-orders">Pesanan &amp; Pembayaran</button>
-        <button type="button" class="tab-btn" data-tab="tab-products">Produk &amp; Stok</button>
-        <button type="button" class="tab-btn" data-tab="tab-qris">Pengaturan QRIS</button>
-        <button type="button" class="tab-btn" data-tab="tab-system">Telegram, Voice &amp; Sistem</button>
-      </nav>
+      <div id="login-alert" class="alert alert-err" role="alert"></div>
+      <div id="capslock-warn" class="alert alert-warn" role="status">Caps Lock aktif pada keyboard Anda.</div>
 
-      <!-- TAB 1: DASHBOARD & ANALYTICS -->
-      <section id="tab-dashboard" class="tab-panel active">
-        <div class="row-form">
-          <label class="muted">Filter Periode:</label>
-          <input type="date" id="analytics-start">
-          <input type="date" id="analytics-end">
-          <label class="muted"><input type="checkbox" id="analytics-include-demo"> Sertakan Data Demo</label>
-          <button type="button" id="analytics-filter-btn" class="secondary">Terapkan</button>
+      <form id="login-form" novalidate>
+        <div style="margin-bottom:12px;">
+          <label for="admin-username-input" style="display:block; font-weight:700; font-size:0.85rem; margin-bottom:4px;">Username</label>
+          <input type="text" id="admin-username-input" class="input" style="width:100%;" value="admin" required autocomplete="username" aria-describedby="err-login-user">
+          <div id="err-login-user" class="field-error"></div>
         </div>
-        <div class="stats" id="analytics-stats"></div>
-        <div class="card">
-          <h3 style="margin-top:0;">Produk Terlaris &amp; Peringatan Stok</h3>
-          <div id="analytics-extra"></div>
-        </div>
-      </section>
-
-      <!-- TAB 2: ORDERS & PAYMENTS -->
-      <section id="tab-orders" class="tab-panel">
-        <div class="card">
-          <h3 style="margin-top:0;">Pembayaran QRIS Menunggu Verifikasi</h3>
-          <div style="overflow-x:auto;">
-            <table>
-              <thead>
-                <tr><th>Payment ID</th><th>Order</th><th>Pelanggan</th><th>Nominal</th><th>Referensi</th><th>Aksi</th></tr>
-              </thead>
-              <tbody id="pending-payments-body"></tbody>
-            </table>
+        <div style="margin-bottom:16px;">
+          <label for="admin-token-input" style="display:block; font-weight:700; font-size:0.85rem; margin-bottom:4px;">Password</label>
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="admin-token-input" class="input" style="flex:1;" placeholder="Masukkan password" required autocomplete="current-password" aria-describedby="err-login-pw">
+            <button type="button" id="toggle-pw-btn" class="btn btn-secondary btn-sm" aria-label="Tampilkan atau sembunyikan password">Tampilkan</button>
           </div>
+          <div id="err-login-pw" class="field-error"></div>
         </div>
-        <div class="card">
-          <h3 style="margin-top:0;">Daftar Pesanan</h3>
-          <div style="overflow-x:auto;">
-            <table>
-              <thead>
-                <tr><th>Nomor Order</th><th>Pelanggan</th><th>Total</th><th>Status Order</th><th>Status Bayar</th><th>Ubah Status</th></tr>
-              </thead>
-              <tbody id="orders-body"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 3: PRODUCTS & INVENTORY -->
-      <section id="tab-products" class="tab-panel">
-        <div class="card">
-          <h3 style="margin-top:0;">Tambah Produk Baru</h3>
-          <form id="create-product-form" class="row-form">
-            <input type="text" id="prod-sku" placeholder="SKU (mis. CR-ORI)" required>
-            <input type="text" id="prod-name" placeholder="Nama Produk" required>
-            <input type="text" id="prod-cat" placeholder="Kategori" required>
-            <input type="number" id="prod-price" placeholder="Harga (Rp)" min="0" required>
-            <input type="number" id="prod-stock" placeholder="Stok Awal" min="0" required>
-            <input type="url" id="prod-img-url" placeholder="URL Foto Produk (opsional)">
-            <input type="file" id="prod-img-file" accept="image/png,image/jpeg" aria-label="Unggah Foto Produk">
-            <button type="button" id="prod-img-upload-btn" class="secondary">Unggah Foto</button>
-            <button type="submit">Tambah Produk</button>
-          </form>
-          <div style="overflow-x:auto;">
-            <table>
-              <thead>
-                <tr><th>SKU</th><th>Nama</th><th>Kategori</th><th>Harga</th><th>Stok</th><th>Status</th><th>Penyesuaian Stok</th></tr>
-              </thead>
-              <tbody id="products-body"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 4: QRIS SETTINGS -->
-      <section id="tab-qris" class="tab-panel">
-        <div class="card">
-          <h3 style="margin-top:0;">Manajemen Gambar &amp; Pengaturan QRIS</h3>
-          <p class="muted">Format diizinkan: PNG atau JPEG, maksimal 2 MB. Disimpan ke folder Google Drive khusus aplikasi tanpa perlu redeploy.</p>
-          <div class="row-form">
-            <input type="file" id="qris-file-input" accept="image/png,image/jpeg">
-            <button type="button" id="qris-upload-btn">Unggah Gambar QRIS</button>
-          </div>
-          <div id="qris-current-box" style="margin-bottom:14px;"></div>
-          <form id="qris-settings-form">
-            <div class="row-form">
-              <input type="text" id="qris-merchant-name" placeholder="Nama Merchant QRIS" style="min-width:240px;">
-              <label><input type="checkbox" id="qris-enabled-chk"> Aktifkan Pembayaran QRIS</label>
-            </div>
-            <div class="row-form">
-              <textarea id="qris-instructions" rows="2" style="width:100%; max-width:540px;" placeholder="Instruksi pembayaran untuk pelanggan"></textarea>
-            </div>
-            <button type="submit">Simpan Pengaturan QRIS</button>
-          </form>
-        </div>
-      </section>
-
-      <!-- TAB 5: TELEGRAM, VOICE & SYSTEM -->
-      <section id="tab-system" class="tab-panel">
-        <div class="card">
-          <h3 style="margin-top:0;">Smart Voice Notification (Browser Web Speech API)</h3>
-          <div class="row-form">
-            <label>Volume: <input type="range" id="voice-volume" min="0" max="1" step="0.1" value="1"></label>
-            <label>Kecepatan: <input type="range" id="voice-rate" min="0.6" max="1.5" step="0.1" value="1"></label>
-            <select id="voice-select" aria-label="Pilih Suara"></select>
-            <button type="button" id="voice-test-btn" class="secondary">Uji Suara</button>
-          </div>
-          <div id="voice-status" class="muted">Smart Voice belum diaktifkan. Klik "Aktifkan Smart Voice" di atas untuk memberi izin audio browser.</div>
-        </div>
-
-        <div class="card">
-          <h3 style="margin-top:0;">Telegram Bot &amp; Otomasi</h3>
-          <div id="telegram-health-box" class="muted" style="margin-bottom:10px;">Memuat status Telegram...</div>
-          <div class="row-form">
-            <button type="button" id="tg-test-btn" class="secondary">Kirim Uji Notifikasi</button>
-            <button type="button" id="tg-install-trigger-btn">Pasang Trigger Polling (1 Menit)</button>
-            <button type="button" id="tg-remove-trigger-btn" class="danger">Hapus Trigger Polling</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <h3 style="margin-top:0;">Pengaturan Toko</h3>
-          <form id="store-config-form">
-            <div class="row-form">
-              <input type="text" id="store-name" placeholder="Nama Toko" required>
-              <input type="text" id="store-contact" placeholder="Kontak Toko (opsional)">
-              <input type="text" id="store-open" placeholder="Jam Buka (mis. 09:00)">
-              <input type="text" id="store-close" placeholder="Jam Tutup (mis. 21:00)">
-              <label><input type="checkbox" id="store-is-open"> Toko Buka</label>
-            </div>
-            <div class="row-form">
-              <input type="text" id="store-address" placeholder="Alamat Toko (opsional)" style="flex:1; min-width:220px;">
-              <input type="number" id="store-exp-min" placeholder="Kedaluwarsa Order (menit)" min="5" max="1440">
-              <input type="number" id="store-low-stock" placeholder="Batas Stok Menipis" min="0" max="1000">
-            </div>
-            <div class="row-form">
-              <textarea id="store-desc" rows="2" placeholder="Deskripsi singkat toko" style="width:100%; max-width:540px;"></textarea>
-            </div>
-            <button type="submit">Simpan Pengaturan Toko</button>
-          </form>
-        </div>
-
-        <div class="card">
-          <h3 style="margin-top:0;">Manajemen Data Demo (Development)</h3>
-          <div id="demo-counts-box" class="muted" style="margin-bottom:10px;">Memuat jumlah data demo...</div>
-          <div class="row-form">
-            <button type="button" id="demo-seed-btn">Isi Data Demo (8 Produk, 30 Transaksi)</button>
-            <button type="button" id="demo-cleanup-btn" class="danger">Hapus Data Demo (DEMO_)</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <h3 style="margin-top:0;">Keamanan Akun &amp; Ganti Password</h3>
-          <form id="change-pw-form" class="row-form">
-            <input type="password" id="cpw-current" placeholder="Password Saat Ini" required autocomplete="current-password">
-            <input type="password" id="cpw-new" placeholder="Password Baru (min 8 kar, huruf+angka)" required autocomplete="new-password">
-            <button type="submit">Ganti Password</button>
-          </form>
-        </div>
-
-        <div class="card">
-          <h3 style="margin-top:0;">Rekonsiliasi &amp; Kesehatan Sistem</h3>
-          <div id="reconciliation-box" class="muted">Memuat...</div>
-        </div>
-      </section>
+        <button type="submit" id="login-btn" class="btn btn-primary" style="width:100%;">Masuk Dashboard</button>
+      </form>
     </div>
-  </main>
+  </section>
+
+  <!-- DASHBOARD SHELL -->
+  <div id="dashboard-shell" class="app-shell">
+    <div id="sidebar-backdrop" class="backdrop"></div>
+    <aside id="sidebar" class="sidebar" aria-label="Navigasi Dashboard">
+      <div>
+        <div class="brand-row">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/></svg>
+          </div>
+          <div>
+            <strong>CHICKUROLL</strong>
+            <div id="admin-actor" class="muted">Sesi aktif</div>
+          </div>
+        </div>
+        <nav class="nav-list" role="tablist">
+          <button type="button" class="nav-item active" data-tab="tab-dashboard" data-title="Dashboard &amp; Analitik">Dashboard &amp; Analitik</button>
+          <button type="button" class="nav-item" data-tab="tab-orders" data-title="Pesanan &amp; Pembayaran">Pesanan &amp; Pembayaran</button>
+          <button type="button" class="nav-item" data-tab="tab-products" data-title="Produk &amp; Stok">Produk &amp; Stok</button>
+          <button type="button" class="nav-item" data-tab="tab-qris" data-title="Pengaturan QRIS">Pengaturan QRIS</button>
+          <button type="button" class="nav-item" data-tab="tab-system" data-title="Telegram, Voice &amp; Sistem">Telegram, Voice &amp; Sistem</button>
+        </nav>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <button type="button" id="voice-enable-btn" class="btn btn-secondary btn-sm">Aktifkan Smart Voice</button>
+        <button type="button" id="logout-btn" class="btn btn-danger btn-sm">Logout</button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <button type="button" id="mobile-menu-btn" class="btn btn-outline btn-sm mobile-menu-btn" aria-label="Buka menu navigasi">Menu</button>
+          <h2 id="page-title" style="margin:0; font-size:1.1rem;">Dashboard &amp; Analitik</h2>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span id="sync-status" class="muted">Siap</span>
+          <button type="button" id="refresh-all-btn" class="btn btn-secondary btn-sm">Refresh</button>
+          <button type="button" id="expire-orders-btn" class="btn btn-outline btn-sm">Proses Kedaluwarsa</button>
+        </div>
+      </header>
+
+      <main id="admin-main" class="content-pad">
+        <div id="pw-change-banner" class="alert alert-warn" role="status">Peringatan Keamanan: Anda masih menggunakan password sementara. Segera ganti password di tab Telegram, Voice &amp; Sistem.</div>
+        <div id="voice-fallback-banner" class="alert alert-warn" role="status"></div>
+
+        <!-- TAB 1: DASHBOARD -->
+        <section id="tab-dashboard" class="tab-panel active">
+          <div class="row-form">
+            <label class="muted" for="analytics-start">Periode:</label>
+            <input type="date" id="analytics-start" class="input">
+            <input type="date" id="analytics-end" class="input">
+            <label class="muted"><input type="checkbox" id="analytics-include-demo"> Sertakan Data Demo</label>
+            <button type="button" id="analytics-filter-btn" class="btn btn-secondary btn-sm">Terapkan</button>
+          </div>
+          <div id="analytics-stats" class="stats-grid"></div>
+          <div class="card">
+            <h3 style="margin-top:0;">Produk Terlaris &amp; Peringatan Stok</h3>
+            <div id="analytics-extra" class="muted">Memuat ringkasan...</div>
+          </div>
+        </section>
+
+        <!-- TAB 2: ORDERS & PAYMENTS -->
+        <section id="tab-orders" class="tab-panel">
+          <div class="card">
+            <h3 style="margin-top:0;">Pembayaran QRIS Menunggu Verifikasi</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Payment ID</th><th>Order</th><th>Pelanggan</th><th>Nominal</th><th>Referensi</th><th>Aksi</th></tr></thead>
+                <tbody id="pending-payments-body"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+              <h3 style="margin:0;">Daftar Pesanan</h3>
+              <div class="row-form" style="margin:0;">
+                <input type="search" id="order-search" class="input" placeholder="Cari order / pelanggan..." style="min-height:38px;">
+                <select id="order-status-filter" class="select" style="min-height:38px;">
+                  <option value="">Semua Status</option>
+                  <option value="PENDING_PAYMENT">PENDING_PAYMENT</option>
+                  <option value="CONFIRMED">CONFIRMED</option>
+                  <option value="PROCESSING">PROCESSING</option>
+                  <option value="READY">READY</option>
+                  <option value="COMPLETED">COMPLETED</option>
+                  <option value="CANCELLED">CANCELLED</option>
+                  <option value="EXPIRED">EXPIRED</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Nomor Order</th><th>Pelanggan</th><th>Total</th><th>Status Order</th><th>Pembayaran</th><th>Aksi</th></tr></thead>
+                <tbody id="orders-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: PRODUCTS & INVENTORY -->
+        <section id="tab-products" class="tab-panel">
+          <div class="card">
+            <h3 style="margin-top:0;">Tambah Produk Baru</h3>
+            <form id="create-product-form" class="row-form">
+              <input type="text" id="prod-sku" class="input" placeholder="SKU (mis. CR-ORI)" required>
+              <input type="text" id="prod-name" class="input" placeholder="Nama Produk" required>
+              <input type="text" id="prod-cat" class="input" placeholder="Kategori" required>
+              <input type="number" id="prod-price" class="input" placeholder="Harga (Rp)" min="0" required>
+              <input type="number" id="prod-stock" class="input" placeholder="Stok Awal" min="0" required>
+              <input type="url" id="prod-img-url" class="input" placeholder="URL Foto (opsional)">
+              <input type="file" id="prod-img-file" accept="image/png,image/jpeg" aria-label="Unggah Foto Produk">
+              <button type="button" id="prod-img-upload-btn" class="btn btn-secondary btn-sm">Unggah Foto</button>
+              <button type="submit" id="prod-create-btn" class="btn btn-primary btn-sm">Tambah Produk</button>
+            </form>
+            <div class="row-form">
+              <input type="search" id="prod-search" class="input" placeholder="Cari produk atau SKU..." style="min-height:38px; flex:1; max-width:320px;">
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Foto</th><th>SKU</th><th>Nama</th><th>Kategori</th><th>Harga</th><th>Stok</th><th>Status</th><th>Stok &amp; Edit</th></tr></thead>
+                <tbody id="products-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: QRIS SETTINGS -->
+        <section id="tab-qris" class="tab-panel">
+          <div class="card">
+            <h3 style="margin-top:0;">Manajemen Gambar &amp; Pengaturan QRIS</h3>
+            <p class="muted">Format: PNG atau JPEG, maksimal 2 MB. Perubahan berlaku langsung tanpa redeploy.</p>
+            <div class="row-form">
+              <input type="file" id="qris-file-input" accept="image/png,image/jpeg" aria-label="Pilih gambar QRIS">
+              <button type="button" id="qris-upload-btn" class="btn btn-primary btn-sm">Unggah Gambar QRIS</button>
+            </div>
+            <div id="qris-current-box" style="margin-bottom:14px;"></div>
+            <form id="qris-settings-form">
+              <div class="row-form">
+                <input type="text" id="qris-merchant-name" class="input" placeholder="Nama Merchant QRIS" style="min-width:240px;">
+                <label><input type="checkbox" id="qris-enabled-chk"> Aktifkan Pembayaran QRIS</label>
+              </div>
+              <div class="row-form">
+                <textarea id="qris-instructions" class="textarea" rows="2" style="width:100%; max-width:540px;" placeholder="Instruksi pembayaran"></textarea>
+              </div>
+              <button type="submit" id="qris-save-btn" class="btn btn-primary btn-sm">Simpan Pengaturan QRIS</button>
+            </form>
+          </div>
+        </section>
+
+        <!-- TAB 5: SYSTEM, VOICE & TELEGRAM -->
+        <section id="tab-system" class="tab-panel">
+          <div class="card">
+            <h3 style="margin-top:0;">Smart Voice Notification</h3>
+            <div class="row-form">
+              <label>Volume: <input type="range" id="voice-volume" min="0" max="1" step="0.1" value="1"></label>
+              <label>Kecepatan: <input type="range" id="voice-rate" min="0.6" max="1.5" step="0.1" value="1"></label>
+              <select id="voice-select" class="select" aria-label="Pilih Suara"></select>
+              <button type="button" id="voice-test-btn" class="btn btn-secondary btn-sm">Uji Suara</button>
+            </div>
+            <div id="voice-status" class="muted">Smart Voice belum diaktifkan.</div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-top:0;">Telegram Bot &amp; Otomasi</h3>
+            <div id="telegram-health-box" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;"></div>
+            <div class="row-form">
+              <button type="button" id="tg-test-btn" class="btn btn-secondary btn-sm">Kirim Uji Notifikasi</button>
+              <button type="button" id="tg-install-trigger-btn" class="btn btn-primary btn-sm">Pasang Trigger Polling</button>
+              <button type="button" id="tg-remove-trigger-btn" class="btn btn-danger btn-sm">Hapus Trigger Polling</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-top:0;">Pengaturan Toko</h3>
+            <form id="store-config-form">
+              <div class="row-form">
+                <input type="text" id="store-name" class="input" placeholder="Nama Toko" required>
+                <input type="text" id="store-contact" class="input" placeholder="Kontak Toko">
+                <input type="text" id="store-open" class="input" placeholder="Jam Buka (09:00)">
+                <input type="text" id="store-close" class="input" placeholder="Jam Tutup (21:00)">
+                <label><input type="checkbox" id="store-is-open"> Toko Buka</label>
+              </div>
+              <div class="row-form">
+                <input type="text" id="store-address" class="input" placeholder="Alamat Toko" style="flex:1; min-width:220px;">
+                <input type="number" id="store-exp-min" class="input" placeholder="Kedaluwarsa (menit)" min="5" max="1440">
+                <input type="number" id="store-low-stock" class="input" placeholder="Batas Stok Menipis" min="0" max="1000">
+              </div>
+              <div class="row-form">
+                <textarea id="store-desc" class="textarea" rows="2" placeholder="Deskripsi singkat toko" style="width:100%; max-width:540px;"></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">Simpan Pengaturan Toko</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-top:0;">Manajemen Data Demo</h3>
+            <div id="demo-counts-box" class="muted" style="margin-bottom:10px;">Memuat...</div>
+            <div class="row-form">
+              <button type="button" id="demo-seed-btn" class="btn btn-secondary btn-sm">Isi Data Demo (8 Produk, 30 Transaksi)</button>
+              <button type="button" id="demo-cleanup-btn" class="btn btn-danger btn-sm">Hapus Data Demo (DEMO_)</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-top:0;">Keamanan Akun &amp; Ganti Password</h3>
+            <form id="change-pw-form" class="row-form">
+              <input type="password" id="cpw-current" class="input" placeholder="Password Saat Ini" required autocomplete="current-password">
+              <input type="password" id="cpw-new" class="input" placeholder="Password Baru (min 8 kar, huruf+angka)" required autocomplete="new-password">
+              <button type="submit" class="btn btn-primary btn-sm">Ganti Password</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3 style="margin-top:0;">Rekonsiliasi &amp; Kesehatan Sistem</h3>
+            <div id="reconciliation-box" class="muted">Memuat...</div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal -->
+  <div id="modal-wrap" class="modal-wrap" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h3 id="modal-title" style="margin:0;">Konfirmasi</h3>
+        <button type="button" id="modal-close-btn" class="btn btn-outline btn-sm" aria-label="Tutup dialog">&times;</button>
+      </div>
+      <div id="modal-body"></div>
+      <div id="modal-footer" style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;"></div>
+    </div>
+  </div>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
 
   <script>
     (function () {
@@ -267,48 +444,171 @@
       var announcedOrderIds = {};
       var lastOrderPollIso = null;
       var voicePollTimer = null;
+      var cachedOrders = [];
+      var cachedProducts = [];
+      var lastFocusEl = null;
 
-      function formatRp(num) {
-        return 'Rp ' + (Number(num) || 0).toLocaleString('id-ID');
+      var ORDER_TRANSITIONS = {
+        PENDING_PAYMENT: ['CONFIRMED', 'CANCELLED', 'EXPIRED'],
+        CONFIRMED: ['PROCESSING', 'CANCELLED'],
+        PROCESSING: ['READY'],
+        READY: ['COMPLETED'],
+        COMPLETED: [],
+        CANCELLED: [],
+        EXPIRED: []
+      };
+
+      function formatRp(num) { return 'Rp ' + (Number(num) || 0).toLocaleString('id-ID'); }
+      function clearEl(el) { while (el && el.firstChild) el.removeChild(el.firstChild); }
+
+      function showToast(title, desc, type) {
+        var region = document.getElementById('toast-region');
+        var toast = document.createElement('div');
+        toast.className = 'toast toast-' + (type || 'info');
+        var body = document.createElement('div');
+        var t = document.createElement('strong');
+        t.style.display = 'block';
+        t.textContent = title;
+        body.appendChild(t);
+        if (desc) {
+          var d = document.createElement('div');
+          d.style.fontSize = '0.84rem';
+          d.style.color = 'var(--color-text-secondary)';
+          d.textContent = desc;
+          body.appendChild(d);
+        }
+        var x = document.createElement('button');
+        x.type = 'button';
+        x.className = 'btn btn-outline btn-sm';
+        x.style.minHeight = '28px';
+        x.textContent = '×';
+        x.setAttribute('aria-label', 'Tutup notifikasi');
+        x.addEventListener('click', function () { toast.remove(); });
+        toast.appendChild(body);
+        toast.appendChild(x);
+        region.appendChild(toast);
+        if (type !== 'error') setTimeout(function () { if (toast.parentNode) toast.remove(); }, 4000);
       }
 
-      function showMsg(text, isErr) {
-        var el = document.getElementById('admin-msg');
-        el.textContent = text;
-        el.className = 'status-msg ' + (isErr ? 'err' : 'ok');
+      function mapAdminError(code, rawMsg) {
+        var map = {
+          UNAUTHORIZED: 'Sesi login telah berakhir atau autentikasi belum aktif. Silakan masuk kembali.',
+          FORBIDDEN: 'Username atau password tidak sesuai, atau Anda tidak memiliki akses.',
+          RATE_LIMITED: 'Terlalu banyak percobaan login gagal. Silakan tunggu beberapa menit.',
+          VALIDATION_ERROR: 'Input tidak valid. ' + (rawMsg || 'Periksa kembali formulir Anda.'),
+          CONFLICT: 'Konflik status atau duplikasi data. Muat ulang data sebelum melanjutkan.',
+          PAYMENT_VERIFICATION_REQUIRED: 'Pesanan belum dapat dikonfirmasi sebelum pembayaran diverifikasi LUNAS.',
+          REQUEST_TIMEOUT: 'Permintaan ke server melebihi batas waktu. Muat ulang untuk memeriksa status terbaru.',
+          NETWORK_ERROR: 'Koneksi jaringan terganggu. Periksa internet Anda lalu coba kembali.'
+        };
+        return map[code] || rawMsg || 'Operasi belum dapat diselesaikan.';
       }
 
-      function clearEl(el) {
-        while (el.firstChild) el.removeChild(el.firstChild);
+      function forceRelogin(reason) {
+        clearInterval(voicePollTimer);
+        authContext.sessionToken = '';
+        document.getElementById('dashboard-shell').classList.remove('active');
+        document.getElementById('auth-gate').style.display = 'flex';
+        var la = document.getElementById('login-alert');
+        la.textContent = reason || 'Sesi berakhir. Silakan login kembali.';
+        la.classList.add('visible');
       }
 
       function runAdminGas(fnName) {
-        var args = [authContext].concat(Array.prototype.slice.call(arguments, 1));
+        var extraArgs = Array.prototype.slice.call(arguments, 1);
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          return Promise.reject(new Error(mapAdminError('NETWORK_ERROR')));
+        }
         return new Promise(function (resolve, reject) {
-          var runner = google.script.run
-            .withSuccessHandler(function (res) {
-              if (res && res.success) {
-                resolve(res.data);
-              } else {
-                var msg = (res && res.error && res.error.message) ? res.error.message : 'Permintaan admin gagal.';
-                reject(new Error(msg));
-              }
-            })
-            .withFailureHandler(function (err) {
-              reject(new Error(err && err.message ? err.message : 'Kesalahan koneksi server.'));
-            });
-          runner[fnName].apply(runner, args);
+          var settled = false;
+          var timer = setTimeout(function () {
+            if (!settled) { settled = true; reject(new Error(mapAdminError('REQUEST_TIMEOUT'))); }
+          }, 25000);
+
+          try {
+            var runner = google.script.run
+              .withSuccessHandler(function (res) {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                if (res && res.success) {
+                  resolve(res.data);
+                } else {
+                  var code = res && res.error && res.error.code ? res.error.code : 'UNKNOWN_ERROR';
+                  var msg = res && res.error && res.error.message ? res.error.message : '';
+                  if (code === 'UNAUTHORIZED') forceRelogin(mapAdminError(code, msg));
+                  reject(new Error(mapAdminError(code, msg)));
+                }
+              })
+              .withFailureHandler(function (err) {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                reject(new Error(mapAdminError('NETWORK_ERROR', err && err.message ? err.message : '')));
+              });
+            runner[fnName].apply(runner, [authContext].concat(extraArgs));
+          } catch (e) {
+            if (!settled) { settled = true; clearTimeout(timer); reject(new Error(mapAdminError('NETWORK_ERROR'))); }
+          }
         });
       }
 
-      /* Tab Navigation */
-      document.querySelectorAll('.tab-btn').forEach(function (btn) {
+      /* Modal Helpers */
+      function openModal(title, bodyBuilder, footerButtons) {
+        lastFocusEl = document.activeElement;
+        document.getElementById('modal-title').textContent = title;
+        var body = document.getElementById('modal-body');
+        var footer = document.getElementById('modal-footer');
+        clearEl(body);
+        clearEl(footer);
+        bodyBuilder(body);
+        (footerButtons || []).forEach(function (cfg) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'btn ' + (cfg.cls || 'btn-secondary');
+          b.textContent = cfg.label;
+          b.addEventListener('click', function () { cfg.onClick(b); });
+          footer.appendChild(b);
+        });
+        document.getElementById('modal-wrap').classList.add('open');
+        document.getElementById('modal-close-btn').focus();
+      }
+      function closeModal() {
+        document.getElementById('modal-wrap').classList.remove('open');
+        if (lastFocusEl && lastFocusEl.focus) lastFocusEl.focus();
+      }
+      document.getElementById('modal-close-btn').addEventListener('click', closeModal);
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && document.getElementById('modal-wrap').classList.contains('open')) closeModal();
+      });
+
+      /* Offline Banner */
+      function syncOnline() {
+        document.getElementById('offline-banner').style.display = (typeof navigator !== 'undefined' && navigator.onLine === false) ? 'block' : 'none';
+      }
+      window.addEventListener('online', syncOnline);
+      window.addEventListener('offline', syncOnline);
+      syncOnline();
+
+      /* Navigation */
+      document.querySelectorAll('.nav-item').forEach(function (btn) {
         btn.addEventListener('click', function () {
-          document.querySelectorAll('.tab-btn').forEach(function (b) { b.classList.remove('active'); });
+          document.querySelectorAll('.nav-item').forEach(function (b) { b.classList.remove('active'); });
           document.querySelectorAll('.tab-panel').forEach(function (p) { p.classList.remove('active'); });
           btn.classList.add('active');
           document.getElementById(btn.getAttribute('data-tab')).classList.add('active');
+          document.getElementById('page-title').textContent = btn.getAttribute('data-title');
+          document.getElementById('sidebar').classList.remove('open');
+          document.getElementById('sidebar-backdrop').classList.remove('open');
         });
+      });
+      document.getElementById('mobile-menu-btn').addEventListener('click', function () {
+        document.getElementById('sidebar').classList.add('open');
+        document.getElementById('sidebar-backdrop').classList.add('open');
+      });
+      document.getElementById('sidebar-backdrop').addEventListener('click', function () {
+        document.getElementById('sidebar').classList.remove('open');
+        this.classList.remove('open');
       });
 
       /* Smart Voice Notification */
@@ -316,14 +616,11 @@
         var sel = document.getElementById('voice-select');
         clearEl(sel);
         if (!('speechSynthesis' in window)) return;
-        var voices = window.speechSynthesis.getVoices() || [];
-        voices.forEach(function (v, idx) {
+        (window.speechSynthesis.getVoices() || []).forEach(function (v, idx) {
           var opt = document.createElement('option');
           opt.value = String(idx);
           opt.textContent = v.name + ' (' + v.lang + ')';
-          if (v.lang && v.lang.toLowerCase().indexOf('id') === 0) {
-            opt.selected = true;
-          }
+          if (v.lang && v.lang.toLowerCase().indexOf('id') === 0) opt.selected = true;
           sel.appendChild(opt);
         });
       }
@@ -331,38 +628,28 @@
         populateVoices();
         window.speechSynthesis.onvoiceschanged = populateVoices;
       }
-
       function speakText(text) {
         var banner = document.getElementById('voice-fallback-banner');
         banner.textContent = text;
-        banner.style.display = 'block';
-
-        if (!voiceEnabled || !('speechSynthesis' in window)) {
-          return;
-        }
+        banner.classList.add('visible');
+        if (!voiceEnabled || !('speechSynthesis' in window)) return;
         voiceQueue.push(text);
         processVoiceQueue();
       }
-
       function processVoiceQueue() {
         if (isSpeaking || voiceQueue.length === 0) return;
         isSpeaking = true;
-        var nextText = voiceQueue.shift();
-        var utter = new SpeechSynthesisUtterance(nextText);
+        var utter = new SpeechSynthesisUtterance(voiceQueue.shift());
         utter.lang = 'id-ID';
         utter.volume = parseFloat(document.getElementById('voice-volume').value) || 1;
         utter.rate = parseFloat(document.getElementById('voice-rate').value) || 1;
-
-        var sel = document.getElementById('voice-select');
         var voices = window.speechSynthesis.getVoices() || [];
-        var chosen = voices[parseInt(sel.value, 10)];
+        var chosen = voices[parseInt(document.getElementById('voice-select').value, 10)];
         if (chosen) utter.voice = chosen;
-
         utter.onend = function () { isSpeaking = false; processVoiceQueue(); };
         utter.onerror = function () { isSpeaking = false; processVoiceQueue(); };
         window.speechSynthesis.speak(utter);
       }
-
       function pollNewOrdersForVoice() {
         if (!authContext.sessionToken || document.hidden) return;
         runAdminGas('adminGetNewOrderEvents', lastOrderPollIso).then(function (res) {
@@ -370,28 +657,23 @@
           (res.events || []).forEach(function (ev) {
             if (announcedOrderIds[ev.order_id]) return;
             announcedOrderIds[ev.order_id] = true;
-            var msg = 'Perhatian, terdapat pesanan baru. Nomor pesanan ' + ev.order_number + '. Total pembayaran ' + formatRp(ev.total) + '. Silakan periksa dashboard.';
-            speakText(msg);
+            speakText('Perhatian, terdapat pesanan baru. Nomor pesanan ' + ev.order_number + '. Total pembayaran ' + formatRp(ev.total) + '.');
           });
           document.getElementById('sync-status').textContent = 'Sinkron: ' + new Date().toLocaleTimeString('id-ID');
         }).catch(function () {});
       }
-
       document.getElementById('voice-enable-btn').addEventListener('click', function () {
         voiceEnabled = !voiceEnabled;
         this.textContent = voiceEnabled ? 'Matikan Smart Voice' : 'Aktifkan Smart Voice';
         document.getElementById('voice-status').textContent = voiceEnabled
-          ? ('speechSynthesis' in window ? 'Smart Voice aktif (browser tab harus tetap terbuka).' : 'Browser tidak mendukung Web Speech API; menggunakan notifikasi visual.')
+          ? ('speechSynthesis' in window ? 'Smart Voice aktif selama tab terbuka.' : 'Web Speech API tidak tersedia; menggunakan banner visual.')
           : 'Smart Voice dinonaktifkan.';
-        if (voiceEnabled) {
-          speakText('Notifikasi suara CHICKUROLL aktif.');
-        }
+        if (voiceEnabled) speakText('Notifikasi suara CHICKUROLL aktif.');
       });
-
       document.getElementById('voice-test-btn').addEventListener('click', function () {
         voiceEnabled = true;
         document.getElementById('voice-enable-btn').textContent = 'Matikan Smart Voice';
-        speakText('Perhatian, ini adalah uji coba notifikasi suara CHICKUROLL Smart Sales.');
+        speakText('Uji coba notifikasi suara CHICKUROLL Smart Sales.');
       });
 
       /* Render Functions */
@@ -410,32 +692,33 @@
         ];
         items.forEach(function (it) {
           var div = document.createElement('div');
-          div.className = 'stat-box';
+          div.className = 'kpi-card';
           var lbl = document.createElement('div');
           lbl.className = 'muted';
           lbl.textContent = it.label;
           var val = document.createElement('div');
-          val.className = 'val';
+          val.className = 'kpi-val';
           val.textContent = String(it.val);
           div.appendChild(lbl);
           div.appendChild(val);
           box.appendChild(div);
         });
-
         var extra = document.getElementById('analytics-extra');
         clearEl(extra);
-        var topTitle = document.createElement('div');
-        topTitle.textContent = 'Terlaris: ' + ((a.bestSellingProducts && a.bestSellingProducts.length > 0)
+        var modeNote = document.createElement('div');
+        modeNote.className = 'badge ' + (a.includeDemo ? 'badge-warn' : 'badge-ok');
+        modeNote.textContent = a.includeDemo ? 'Menampilkan Data Demo + Bisnis' : ('Data Bisnis Nyata (Data Demo terpisah: ' + (a.demoOrdersCount || 0) + ' pesanan)');
+        extra.appendChild(modeNote);
+        var topP = document.createElement('p');
+        topP.textContent = 'Terlaris: ' + ((a.bestSellingProducts && a.bestSellingProducts.length > 0)
           ? a.bestSellingProducts.map(function (p) { return p.product_name + ' (' + p.quantity_sold + ')'; }).join(', ')
-          : 'Belum ada penjualan terverifikasi');
-        var lowTitle = document.createElement('div');
-        lowTitle.className = 'muted';
-        lowTitle.style.marginTop = '6px';
-        lowTitle.textContent = 'Stok Menipis: ' + ((a.lowStockProducts && a.lowStockProducts.length > 0)
+          : 'Belum ada penjualan terverifikasi.');
+        var lowP = document.createElement('p');
+        lowP.textContent = 'Stok Menipis: ' + ((a.lowStockProducts && a.lowStockProducts.length > 0)
           ? a.lowStockProducts.map(function (p) { return p.name + ' (' + p.stock + ')'; }).join(', ')
-          : 'Aman');
-        extra.appendChild(topTitle);
-        extra.appendChild(lowTitle);
+          : 'Semua stok aman.');
+        extra.appendChild(topP);
+        extra.appendChild(lowP);
       }
 
       function renderPendingPayments(list) {
@@ -459,97 +742,189 @@
             tr.appendChild(td);
           });
           var actTd = document.createElement('td');
-          var verifyBtn = document.createElement('button');
-          verifyBtn.type = 'button';
-          verifyBtn.className = 'ok';
-          verifyBtn.textContent = 'Verifikasi';
-          verifyBtn.addEventListener('click', function () {
-            verifyBtn.disabled = true;
-            runAdminGas('adminVerifyPayment', p.payment_id, 'Diverifikasi Admin')
-              .then(function () { showMsg('Pembayaran diverifikasi.', false); loadDashboard(); })
-              .catch(function (err) { showMsg(err.message, true); verifyBtn.disabled = false; });
+          var vBtn = document.createElement('button');
+          vBtn.type = 'button';
+          vBtn.className = 'btn btn-success btn-sm';
+          vBtn.textContent = 'Verifikasi';
+          vBtn.addEventListener('click', function () {
+            openModal('Konfirmasi Verifikasi Pembayaran', function (body) {
+              var msg = document.createElement('p');
+              msg.textContent = 'Pastikan mutasi masuk sebesar ' + formatRp(p.amount) + ' untuk pesanan ' + p.order_number + ' sudah diterima.';
+              body.appendChild(msg);
+            }, [
+              { label: 'Batal', cls: 'btn-outline', onClick: closeModal },
+              {
+                label: 'Ya, Verifikasi LUNAS',
+                cls: 'btn-success',
+                onClick: function (btn) {
+                  btn.disabled = true;
+                  btn.textContent = 'Memproses...';
+                  runAdminGas('adminVerifyPayment', p.payment_id, 'Diverifikasi Admin')
+                    .then(function () { closeModal(); showToast('Terverifikasi', 'Pembayaran ' + p.order_number + ' disetujui.', 'success'); loadDashboard(); })
+                    .catch(function (err) { closeModal(); showToast('Gagal Verifikasi', err.message, 'error'); });
+                }
+              }
+            ]);
           });
 
-          var rejectBtn = document.createElement('button');
-          rejectBtn.type = 'button';
-          rejectBtn.className = 'danger';
-          rejectBtn.style.marginLeft = '6px';
-          rejectBtn.textContent = 'Tolak';
-          rejectBtn.addEventListener('click', function () {
-            rejectBtn.disabled = true;
-            runAdminGas('adminRejectPayment', p.payment_id, 'Ditolak Admin')
-              .then(function () { showMsg('Pembayaran ditolak.', false); loadDashboard(); })
-              .catch(function (err) { showMsg(err.message, true); rejectBtn.disabled = false; });
+          var rBtn = document.createElement('button');
+          rBtn.type = 'button';
+          rBtn.className = 'btn btn-danger btn-sm';
+          rBtn.style.marginLeft = '6px';
+          rBtn.textContent = 'Tolak';
+          rBtn.addEventListener('click', function () {
+            openModal('Tolak Pembayaran', function (body) {
+              var msg = document.createElement('p');
+              msg.textContent = 'Masukkan alasan penolakan pembayaran untuk pesanan ' + p.order_number + ':';
+              var inp = document.createElement('input');
+              inp.type = 'text';
+              inp.id = 'reject-reason-inp';
+              inp.className = 'input';
+              inp.style.width = '100%';
+              inp.value = 'Mutasi belum ditemukan';
+              body.appendChild(msg);
+              body.appendChild(inp);
+            }, [
+              { label: 'Batal', cls: 'btn-outline', onClick: closeModal },
+              {
+                label: 'Tolak Pembayaran',
+                cls: 'btn-danger',
+                onClick: function (btn) {
+                  var reason = document.getElementById('reject-reason-inp').value.trim() || 'Ditolak Admin';
+                  btn.disabled = true;
+                  runAdminGas('adminRejectPayment', p.payment_id, reason)
+                    .then(function () { closeModal(); showToast('Ditolak', 'Pembayaran ditolak.', 'info'); loadDashboard(); })
+                    .catch(function (err) { closeModal(); showToast('Gagal', err.message, 'error'); });
+                }
+              }
+            ]);
           });
-
-          actTd.appendChild(verifyBtn);
-          actTd.appendChild(rejectBtn);
+          actTd.appendChild(vBtn);
+          actTd.appendChild(rBtn);
           tr.appendChild(actTd);
           tbody.appendChild(tr);
         });
       }
 
-      function renderOrders(pageData) {
+      function renderOrders() {
         var tbody = document.getElementById('orders-body');
         clearEl(tbody);
-        var list = (pageData && pageData.items) ? pageData.items : [];
+        var q = document.getElementById('order-search').value.trim().toLowerCase();
+        var st = document.getElementById('order-status-filter').value;
+        var list = cachedOrders.filter(function (o) {
+          if (st && o.order_status !== st) return false;
+          if (q && (String(o.order_number) + ' ' + String(o.customer_name)).toLowerCase().indexOf(q) === -1) return false;
+          return true;
+        });
         if (list.length === 0) {
           var tr = document.createElement('tr');
           var td = document.createElement('td');
           td.colSpan = 6;
           td.className = 'muted';
-          td.textContent = 'Belum ada pesanan.';
+          td.textContent = 'Tidak ada pesanan yang cocok.';
           tr.appendChild(td);
           tbody.appendChild(tr);
           return;
         }
         list.forEach(function (o) {
           var tr = document.createElement('tr');
-          [o.order_number, o.customer_name + ' (' + o.customer_phone + ')', formatRp(o.total), o.order_status, o.payment_status].forEach(function (txt) {
+          [o.order_number, o.customer_name, formatRp(o.total), o.order_status, o.payment_status].forEach(function (txt) {
             var td = document.createElement('td');
             td.textContent = String(txt);
             tr.appendChild(td);
           });
           var tdAct = document.createElement('td');
-          var sel = document.createElement('select');
-          ['CONFIRMED', 'PROCESSING', 'READY', 'COMPLETED', 'CANCELLED'].forEach(function (st) {
-            var opt = document.createElement('option');
-            opt.value = st;
-            opt.textContent = st;
-            sel.appendChild(opt);
+          var detBtn = document.createElement('button');
+          detBtn.type = 'button';
+          detBtn.className = 'btn btn-outline btn-sm';
+          detBtn.textContent = 'Detail';
+          detBtn.addEventListener('click', function () {
+            runAdminGas('adminGetOrderDetail', o.order_id).then(function (det) {
+              openModal('Detail ' + det.order.order_number, function (body) {
+                var p1 = document.createElement('p');
+                p1.textContent = 'Pelanggan: ' + det.order.customer_name + ' (' + det.order.customer_phone + ') • ' + det.order.order_type;
+                body.appendChild(p1);
+                var ul = document.createElement('ul');
+                (det.items || []).forEach(function (it) {
+                  var li = document.createElement('li');
+                  li.textContent = it.product_name + ' × ' + it.quantity + ' = ' + formatRp(it.subtotal);
+                  ul.appendChild(li);
+                });
+                body.appendChild(ul);
+                var p2 = document.createElement('p');
+                p2.style.fontWeight = '700';
+                p2.textContent = 'Total: ' + formatRp(det.order.total) + ' | Pembayaran: ' + (det.payment ? det.payment.payment_status : '-');
+                body.appendChild(p2);
+              }, [{ label: 'Tutup', cls: 'btn-secondary', onClick: closeModal }]);
+            }).catch(function (err) { showToast('Gagal Muat Detail', err.message, 'error'); });
           });
-          var updBtn = document.createElement('button');
-          updBtn.type = 'button';
-          updBtn.style.marginLeft = '6px';
-          updBtn.textContent = 'Simpan';
-          updBtn.addEventListener('click', function () {
-            updBtn.disabled = true;
-            runAdminGas('adminUpdateOrderStatus', o.order_id, sel.value)
-              .then(function () { showMsg('Status pesanan diperbarui.', false); loadDashboard(); })
-              .catch(function (err) { showMsg(err.message, true); updBtn.disabled = false; });
-          });
-          tdAct.appendChild(sel);
-          tdAct.appendChild(updBtn);
+          tdAct.appendChild(detBtn);
+
+          var nextStates = ORDER_TRANSITIONS[o.order_status] || [];
+          if (nextStates.length > 0) {
+            var sel = document.createElement('select');
+            sel.className = 'select';
+            sel.style.minHeight = '36px';
+            sel.style.marginLeft = '6px';
+            nextStates.forEach(function (ns) {
+              var opt = document.createElement('option');
+              opt.value = ns;
+              opt.textContent = ns;
+              sel.appendChild(opt);
+            });
+            var updBtn = document.createElement('button');
+            updBtn.type = 'button';
+            updBtn.className = 'btn btn-primary btn-sm';
+            updBtn.style.marginLeft = '6px';
+            updBtn.textContent = 'Ubah';
+            updBtn.addEventListener('click', function () {
+              updBtn.disabled = true;
+              runAdminGas('adminUpdateOrderStatus', o.order_id, sel.value)
+                .then(function () { showToast('Status Diperbarui', o.order_number + ' → ' + sel.value, 'success'); loadDashboard(); })
+                .catch(function (err) { showToast('Gagal Update', err.message, 'error'); updBtn.disabled = false; });
+            });
+            tdAct.appendChild(sel);
+            tdAct.appendChild(updBtn);
+          }
           tr.appendChild(tdAct);
           tbody.appendChild(tr);
         });
       }
 
-      function renderProducts(list) {
+      function renderProducts() {
         var tbody = document.getElementById('products-body');
         clearEl(tbody);
-        if (!list || list.length === 0) {
+        var q = document.getElementById('prod-search').value.trim().toLowerCase();
+        var list = cachedProducts.filter(function (p) {
+          return !q || (p.name + ' ' + p.sku).toLowerCase().indexOf(q) !== -1;
+        });
+        if (list.length === 0) {
           var tr = document.createElement('tr');
           var td = document.createElement('td');
-          td.colSpan = 7;
+          td.colSpan = 8;
           td.className = 'muted';
-          td.textContent = 'Belum ada produk.';
+          td.textContent = 'Tidak ada produk ditemukan.';
           tr.appendChild(td);
           tbody.appendChild(tr);
           return;
         }
         list.forEach(function (p) {
           var tr = document.createElement('tr');
+          var tdImg = document.createElement('td');
+          if (p.image_url) {
+            var img = document.createElement('img');
+            img.src = p.image_url;
+            img.alt = p.name;
+            img.className = 'prod-thumb';
+            tdImg.appendChild(img);
+          } else {
+            var span = document.createElement('span');
+            span.className = 'muted';
+            span.textContent = '-';
+            tdImg.appendChild(span);
+          }
+          tr.appendChild(tdImg);
+
           [p.sku, p.name, p.category, formatRp(p.price), p.stock].forEach(function (txt) {
             var td = document.createElement('td');
             td.textContent = String(txt);
@@ -559,13 +934,13 @@
           var tdActive = document.createElement('td');
           var togBtn = document.createElement('button');
           togBtn.type = 'button';
-          togBtn.className = p.is_active ? 'ok' : 'secondary';
+          togBtn.className = 'btn btn-sm ' + (p.is_active ? 'btn-success' : 'btn-secondary');
           togBtn.textContent = p.is_active ? 'Aktif' : 'Nonaktif';
           togBtn.addEventListener('click', function () {
             togBtn.disabled = true;
             runAdminGas('adminSetProductActive', p.product_id, !p.is_active)
-              .then(function () { showMsg('Status produk diperbarui.', false); loadDashboard(); })
-              .catch(function (err) { showMsg(err.message, true); togBtn.disabled = false; });
+              .then(function () { showToast('Status Produk Diubah', p.name, 'success'); loadDashboard(); })
+              .catch(function (err) { showToast('Gagal', err.message, 'error'); togBtn.disabled = false; });
           });
           tdActive.appendChild(togBtn);
           tr.appendChild(tdActive);
@@ -575,10 +950,13 @@
           qtyIn.type = 'number';
           qtyIn.min = '1';
           qtyIn.value = '1';
-          qtyIn.style.width = '70px';
+          qtyIn.className = 'input';
+          qtyIn.style.width = '66px';
+          qtyIn.style.minHeight = '36px';
           var inBtn = document.createElement('button');
           inBtn.type = 'button';
-          inBtn.textContent = '+Masuk';
+          inBtn.className = 'btn btn-secondary btn-sm';
+          inBtn.textContent = '+Stok';
           inBtn.style.marginLeft = '4px';
           inBtn.addEventListener('click', function () {
             inBtn.disabled = true;
@@ -587,13 +965,43 @@
               movement_type: 'STOCK_IN',
               quantity: parseInt(qtyIn.value, 10) || 1,
               note: 'Penambahan stok via Admin'
-            }).then(function () { showMsg('Stok ditambahkan.', false); loadDashboard(); })
-              .catch(function (err) { showMsg(err.message, true); inBtn.disabled = false; });
+            }).then(function () { showToast('Stok Ditambahkan', p.name, 'success'); loadDashboard(); })
+              .catch(function (err) { showToast('Gagal Tambah Stok', err.message, 'error'); inBtn.disabled = false; });
           });
+
+          var editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'btn btn-outline btn-sm';
+          editBtn.textContent = 'Edit';
+          editBtn.style.marginLeft = '4px';
+          editBtn.addEventListener('click', function () {
+            openModal('Edit ' + p.name, function (body) {
+              var f1 = document.createElement('input'); f1.type = 'text'; f1.id = 'ed-name'; f1.className = 'input'; f1.value = p.name; f1.style.width = '100%'; f1.style.marginBottom = '8px';
+              var f2 = document.createElement('input'); f2.type = 'number'; f2.id = 'ed-price'; f2.className = 'input'; f2.value = p.price; f2.style.width = '100%'; f2.style.marginBottom = '8px';
+              var f3 = document.createElement('input'); f3.type = 'url'; f3.id = 'ed-img'; f3.className = 'input'; f3.value = p.image_url || ''; f3.placeholder = 'URL Foto'; f3.style.width = '100%';
+              body.appendChild(f1); body.appendChild(f2); body.appendChild(f3);
+            }, [
+              { label: 'Batal', cls: 'btn-outline', onClick: closeModal },
+              {
+                label: 'Simpan',
+                cls: 'btn-primary',
+                onClick: function (btn) {
+                  btn.disabled = true;
+                  runAdminGas('adminUpdateProduct', p.product_id, {
+                    name: document.getElementById('ed-name').value.trim(),
+                    price: parseInt(document.getElementById('ed-price').value, 10),
+                    image_url: document.getElementById('ed-img').value.trim()
+                  }).then(function () { closeModal(); showToast('Produk Diperbarui', p.name, 'success'); loadDashboard(); })
+                    .catch(function (err) { showToast('Gagal Edit', err.message, 'error'); btn.disabled = false; });
+                }
+              }
+            ]);
+          });
+
           tdStock.appendChild(qtyIn);
           tdStock.appendChild(inBtn);
+          tdStock.appendChild(editBtn);
           tr.appendChild(tdStock);
-
           tbody.appendChild(tr);
         });
       }
@@ -602,18 +1010,17 @@
         var box = document.getElementById('qris-current-box');
         clearEl(box);
         var info = document.createElement('div');
-        info.className = 'muted';
-        info.textContent = 'Versi QRIS: v' + (q.version || 0) + ' | Riwayat: ' + (q.historyCount || 0) + ' | Status: ' + (q.qrisEnabled ? 'Aktif' : 'Nonaktif');
+        info.className = 'badge ' + (q.qrisEnabled && q.qrisImageUrl ? 'badge-ok' : 'badge-warn');
+        info.textContent = 'Versi QRIS: v' + (q.version || 0) + ' • Status: ' + (q.qrisEnabled && q.qrisImageUrl ? 'Aktif' : 'Belum Siap / Nonaktif');
         box.appendChild(info);
-
         if (q.qrisImageUrl) {
           var img = document.createElement('img');
           img.src = q.qrisImageUrl;
-          img.alt = 'Preview QRIS';
+          img.alt = 'Preview QRIS Merchant';
           img.className = 'qris-preview';
+          box.appendChild(document.createElement('br'));
           box.appendChild(img);
         }
-
         document.getElementById('qris-merchant-name').value = q.merchantName || '';
         document.getElementById('qris-instructions').value = q.instructions || '';
         document.getElementById('qris-enabled-chk').checked = Boolean(q.qrisEnabled);
@@ -621,19 +1028,26 @@
 
       function renderSystemHealth(tg, rec) {
         var tgBox = document.getElementById('telegram-health-box');
-        tgBox.textContent = 'Bot: @' + (tg.botUsername || '-') +
-          ' | Terhubung: ' + (tg.botConnected ? 'Ya' : 'Tidak') +
-          ' | Otomasi Aktif: ' + (tg.telegramEnabled ? 'Ya' : 'Tidak') +
-          ' | Trigger Polling: ' + (tg.triggerInstalled ? 'Terpasang' : 'Belum') +
-          ' | Offset: ' + tg.lastOffset;
-
-        var recBox = document.getElementById('reconciliation-box');
-        recBox.textContent = rec.healthy
+        clearEl(tgBox);
+        [
+          { label: 'Bot: @' + (tg.botUsername || '-'), cls: tg.botConnected ? 'badge-ok' : 'badge-err' },
+          { label: 'Otomasi: ' + (tg.telegramEnabled ? 'Aktif' : 'Nonaktif'), cls: tg.telegramEnabled ? 'badge-ok' : 'badge-warn' },
+          { label: 'Polling Trigger: ' + (tg.triggerInstalled ? 'Terpasang' : 'Belum'), cls: tg.triggerInstalled ? 'badge-ok' : 'badge-info' },
+          { label: 'Offset: ' + (tg.lastOffset || 0), cls: 'badge-info' }
+        ].forEach(function (b) {
+          var sp = document.createElement('span');
+          sp.className = 'badge ' + b.cls;
+          sp.textContent = b.label;
+          tgBox.appendChild(sp);
+        });
+        document.getElementById('reconciliation-box').textContent = rec.healthy
           ? 'Data konsisten (0 temuan pada ' + rec.checkedAt + ').'
           : ('Ditemukan ' + rec.issueCount + ' inkonsistensi: ' + rec.issues.map(function (i) { return i.detail; }).join('; '));
       }
 
       function loadDashboard() {
+        var syncEl = document.getElementById('sync-status');
+        syncEl.textContent = 'Memuat...';
         var startD = document.getElementById('analytics-start').value;
         var endD = document.getElementById('analytics-end').value;
         var includeDemo = document.getElementById('analytics-include-demo').checked;
@@ -650,8 +1064,10 @@
         ]).then(function (res) {
           renderAnalytics(res[0]);
           renderPendingPayments(res[1]);
-          renderOrders(res[2]);
-          renderProducts(res[3]);
+          cachedOrders = (res[2] && res[2].items) ? res[2].items : [];
+          renderOrders();
+          cachedProducts = res[3] || [];
+          renderProducts();
           renderQrisConfig(res[4]);
           renderSystemHealth(res[5], res[6]);
           var sc = res[7] || {};
@@ -665,25 +1081,37 @@
           document.getElementById('store-low-stock').value = sc.lowStockThreshold || 5;
           document.getElementById('store-desc').value = sc.storeDescription || '';
           var dc = res[8] || {};
-          document.getElementById('demo-counts-box').textContent = 'Data Demo Saat Ini — Produk: ' + (dc.products || 0) + ', Pesanan: ' + (dc.orders || 0) + ', Item: ' + (dc.orderItems || 0) + ', Pembayaran: ' + (dc.payments || 0);
-          document.getElementById('sync-status').textContent = 'Sinkron: ' + new Date().toLocaleTimeString('id-ID');
+          document.getElementById('demo-counts-box').textContent = 'Data Demo: ' + (dc.products || 0) + ' produk, ' + (dc.orders || 0) + ' pesanan, ' + (dc.payments || 0) + ' pembayaran.';
+          syncEl.textContent = 'Sinkron: ' + new Date().toLocaleTimeString('id-ID');
         }).catch(function (err) {
-          showMsg(err.message, true);
+          syncEl.textContent = 'Gagal sinkron';
+          showToast('Gagal Memuat Data', err.message, 'error');
         });
       }
 
-      /* Event Handlers */
+      /* Auth & Events */
+      document.getElementById('admin-token-input').addEventListener('keyup', function (e) {
+        var warn = document.getElementById('capslock-warn');
+        if (e.getModifierState && e.getModifierState('CapsLock')) warn.classList.add('visible');
+        else warn.classList.remove('visible');
+      });
       document.getElementById('toggle-pw-btn').addEventListener('click', function () {
         var inp = document.getElementById('admin-token-input');
         var isHidden = inp.type === 'password';
         inp.type = isHidden ? 'text' : 'password';
         this.textContent = isHidden ? 'Sembunyikan' : 'Tampilkan';
       });
-
       document.getElementById('login-form').addEventListener('submit', function (e) {
         e.preventDefault();
-        var usernameVal = document.getElementById('admin-username-input').value.trim();
-        var passwordVal = document.getElementById('admin-token-input').value;
+        var u = document.getElementById('admin-username-input').value.trim();
+        var p = document.getElementById('admin-token-input').value;
+        document.getElementById('login-alert').classList.remove('visible');
+        if (!u || !p) {
+          var la = document.getElementById('login-alert');
+          la.textContent = 'Username dan password wajib diisi.';
+          la.classList.add('visible');
+          return;
+        }
         var btn = document.getElementById('login-btn');
         btn.disabled = true;
         btn.textContent = 'Memverifikasi...';
@@ -692,16 +1120,21 @@
             btn.disabled = false;
             btn.textContent = 'Masuk Dashboard';
             if (!res || !res.success) {
-              showMsg((res && res.error && res.error.message) ? res.error.message : 'Login gagal.', true);
+              var code = res && res.error ? res.error.code : 'FORBIDDEN';
+              var msg = mapAdminError(code, res && res.error ? res.error.message : '');
+              var la = document.getElementById('login-alert');
+              la.textContent = msg;
+              la.classList.add('visible');
               return;
             }
             authContext.sessionToken = res.data.sessionToken;
             document.getElementById('admin-token-input').value = '';
             document.getElementById('auth-gate').style.display = 'none';
-            document.getElementById('dashboard-content').style.display = 'block';
-            document.getElementById('admin-actor').textContent = 'Sesi: ' + res.data.username + ' (' + res.data.role + ')';
-            document.getElementById('pw-change-banner').style.display = res.data.passwordChangeRequired ? 'block' : 'none';
-            showMsg('Login berhasil.', false);
+            document.getElementById('dashboard-shell').classList.add('active');
+            document.getElementById('admin-actor').textContent = res.data.username + ' (' + res.data.role + ')';
+            if (res.data.passwordChangeRequired) document.getElementById('pw-change-banner').classList.add('visible');
+            else document.getElementById('pw-change-banner').classList.remove('visible');
+            showToast('Login Berhasil', 'Selamat datang, ' + res.data.username + '.', 'success');
             lastOrderPollIso = new Date().toISOString();
             loadDashboard();
             clearInterval(voicePollTimer);
@@ -710,54 +1143,54 @@
           .withFailureHandler(function (err) {
             btn.disabled = false;
             btn.textContent = 'Masuk Dashboard';
-            showMsg(err && err.message ? err.message : 'Login error.', true);
+            var la = document.getElementById('login-alert');
+            la.textContent = mapAdminError('NETWORK_ERROR', err && err.message ? err.message : '');
+            la.classList.add('visible');
           })
-          .adminLogin({ username: usernameVal, password: passwordVal });
+          .adminLogin({ username: u, password: p });
       });
 
       document.getElementById('logout-btn').addEventListener('click', function () {
         clearInterval(voicePollTimer);
         var tok = authContext.sessionToken;
         authContext.sessionToken = '';
-        google.script.run.adminLogout({ sessionToken: tok });
-        document.getElementById('dashboard-content').style.display = 'none';
-        document.getElementById('auth-gate').style.display = 'block';
-        document.getElementById('admin-actor').textContent = 'Belum login';
+        try { google.script.run.adminLogout({ sessionToken: tok }); } catch (ignore) {}
+        document.getElementById('dashboard-shell').classList.remove('active');
+        document.getElementById('auth-gate').style.display = 'flex';
+        showToast('Logout', 'Sesi administrator ditutup.', 'info');
       });
 
       document.getElementById('refresh-all-btn').addEventListener('click', loadDashboard);
       document.getElementById('analytics-filter-btn').addEventListener('click', loadDashboard);
+      document.getElementById('order-search').addEventListener('input', renderOrders);
+      document.getElementById('order-status-filter').addEventListener('change', renderOrders);
+      document.getElementById('prod-search').addEventListener('input', renderProducts);
 
       document.getElementById('expire-orders-btn').addEventListener('click', function () {
         runAdminGas('adminExpireOverdueOrders')
-          .then(function (res) { showMsg('Kedaluwarsa diproses: ' + res.expiredCount + ' pesanan.', false); loadDashboard(); })
-          .catch(function (err) { showMsg(err.message, true); });
+          .then(function (r) { showToast('Kedaluwarsa Diproses', r.expiredCount + ' pesanan kedaluwarsa.', 'info'); loadDashboard(); })
+          .catch(function (err) { showToast('Gagal', err.message, 'error'); });
       });
 
       document.getElementById('prod-img-upload-btn').addEventListener('click', function () {
-        var fileInput = document.getElementById('prod-img-file');
-        var file = fileInput.files && fileInput.files[0];
-        if (!file) { showMsg('Pilih file PNG atau JPEG terlebih dahulu.', true); return; }
-        if (file.size > 2 * 1024 * 1024) { showMsg('Ukuran file maksimal 2 MB.', true); return; }
-        var btn = this;
-        btn.disabled = true;
+        var file = document.getElementById('prod-img-file').files[0];
+        if (!file) { showToast('Pilih File', 'Pilih gambar PNG atau JPEG terlebih dahulu.', 'warning'); return; }
+        if (file.size > 2 * 1024 * 1024) { showToast('File Terlalu Besar', 'Ukuran gambar maksimal 2 MB.', 'error'); return; }
+        var btn = this; btn.disabled = true; btn.textContent = 'Mengunggah...';
         var reader = new FileReader();
         reader.onload = function () {
-          runAdminGas('adminUploadProductImage', {
-            fileName: file.name,
-            mimeType: file.type,
-            base64Data: reader.result
-          }).then(function (r) {
-            document.getElementById('prod-img-url').value = r.imageUrl;
-            showMsg('Foto produk diunggah.', false);
-          }).catch(function (err) { showMsg(err.message, true); })
-            .finally(function () { btn.disabled = false; });
+          runAdminGas('adminUploadProductImage', { fileName: file.name, mimeType: file.type, base64Data: reader.result })
+            .then(function (r) { document.getElementById('prod-img-url').value = r.imageUrl; showToast('Foto Diunggah', 'URL foto siap digunakan.', 'success'); })
+            .catch(function (err) { showToast('Upload Gagal', err.message, 'error'); })
+            .finally(function () { btn.disabled = false; btn.textContent = 'Unggah Foto'; });
         };
         reader.readAsDataURL(file);
       });
 
       document.getElementById('create-product-form').addEventListener('submit', function (e) {
         e.preventDefault();
+        var btn = document.getElementById('prod-create-btn');
+        btn.disabled = true;
         runAdminGas('adminCreateProduct', {
           sku: document.getElementById('prod-sku').value.trim(),
           name: document.getElementById('prod-name').value.trim(),
@@ -767,12 +1200,37 @@
           image_url: document.getElementById('prod-img-url').value.trim(),
           is_active: true
         }).then(function () {
-          showMsg('Produk ditambahkan.', false);
+          showToast('Produk Ditambahkan', 'Produk baru tersimpan.', 'success');
           document.getElementById('create-product-form').reset();
           loadDashboard();
-        }).catch(function (err) {
-          showMsg(err.message, true);
-        });
+        }).catch(function (err) { showToast('Gagal Tambah Produk', err.message, 'error'); })
+          .finally(function () { btn.disabled = false; });
+      });
+
+      document.getElementById('qris-upload-btn').addEventListener('click', function () {
+        var inp = document.getElementById('qris-file-input');
+        var file = inp.files && inp.files[0];
+        if (!file) { showToast('Pilih File', 'Pilih gambar QRIS PNG atau JPEG.', 'warning'); return; }
+        if (file.size > 2 * 1024 * 1024) { showToast('File Terlalu Besar', 'Ukuran gambar melebihi batas 2 MB.', 'error'); return; }
+        var btn = this; btn.disabled = true; btn.textContent = 'Mengunggah...';
+        var reader = new FileReader();
+        reader.onload = function () {
+          runAdminGas('adminUploadQrisImage', { fileName: file.name, mimeType: file.type, base64Data: reader.result })
+            .then(function () { showToast('QRIS Diperbarui', 'Gambar QRIS berhasil diunggah.', 'success'); inp.value = ''; loadDashboard(); })
+            .catch(function (err) { showToast('Upload QRIS Gagal', err.message, 'error'); })
+            .finally(function () { btn.disabled = false; btn.textContent = 'Unggah Gambar QRIS'; });
+        };
+        reader.readAsDataURL(file);
+      });
+
+      document.getElementById('qris-settings-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        runAdminGas('adminUpdateQrisSettings', {
+          merchantName: document.getElementById('qris-merchant-name').value.trim(),
+          instructions: document.getElementById('qris-instructions').value.trim(),
+          qrisEnabled: document.getElementById('qris-enabled-chk').checked
+        }).then(function () { showToast('Pengaturan QRIS Disimpan', 'Konfigurasi aktif.', 'success'); loadDashboard(); })
+          .catch(function (err) { showToast('Gagal Simpan QRIS', err.message, 'error'); });
       });
 
       document.getElementById('store-config-form').addEventListener('submit', function (e) {
@@ -787,29 +1245,36 @@
           orderExpirationMinutes: parseInt(document.getElementById('store-exp-min').value, 10) || 30,
           lowStockThreshold: parseInt(document.getElementById('store-low-stock').value, 10) || 5,
           storeDescription: document.getElementById('store-desc').value.trim()
-        }).then(function () {
-          showMsg('Pengaturan toko disimpan.', false);
-          loadDashboard();
-        }).catch(function (err) { showMsg(err.message, true); });
+        }).then(function () { showToast('Toko Diperbarui', 'Pengaturan toko disimpan.', 'success'); loadDashboard(); })
+          .catch(function (err) { showToast('Gagal Simpan Toko', err.message, 'error'); });
       });
 
       document.getElementById('demo-seed-btn').addEventListener('click', function () {
-        var btn = this;
-        btn.disabled = true;
+        var btn = this; btn.disabled = true;
         runAdminGas('adminSeedDemoData')
-          .then(function (r) { showMsg('Data demo diisi: ' + r.createdProducts + ' produk, ' + r.createdOrders + ' transaksi.', false); loadDashboard(); })
-          .catch(function (err) { showMsg(err.message, true); })
+          .then(function (r) { showToast('Demo Data Diisi', r.createdProducts + ' produk, ' + r.createdOrders + ' transaksi.', 'success'); loadDashboard(); })
+          .catch(function (err) { showToast('Gagal Seeding', err.message, 'error'); })
           .finally(function () { btn.disabled = false; });
       });
 
       document.getElementById('demo-cleanup-btn').addEventListener('click', function () {
-        if (!window.confirm('Hapus semua data demo (DEMO_)? Data bisnis asli tidak akan disentuh.')) return;
-        var btn = this;
-        btn.disabled = true;
-        runAdminGas('adminCleanupDemoData', 'CONFIRM_REMOVE_DEMO_DATA')
-          .then(function () { showMsg('Data demo berhasil dibersihkan.', false); loadDashboard(); })
-          .catch(function (err) { showMsg(err.message, true); })
-          .finally(function () { btn.disabled = false; });
+        openModal('Hapus Data Demo (DEMO_)', function (body) {
+          var p = document.createElement('p');
+          p.textContent = 'Tindakan ini akan menghapus seluruh produk dan transaksi berawalan DEMO_. Data bisnis asli tetap aman.';
+          body.appendChild(p);
+        }, [
+          { label: 'Batal', cls: 'btn-outline', onClick: closeModal },
+          {
+            label: 'Ya, Hapus Data Demo',
+            cls: 'btn-danger',
+            onClick: function (btn) {
+              btn.disabled = true;
+              runAdminGas('adminCleanupDemoData', 'CONFIRM_REMOVE_DEMO_DATA')
+                .then(function () { closeModal(); showToast('Demo Dibersihkan', 'Data demo berhasil dihapus.', 'success'); loadDashboard(); })
+                .catch(function (err) { closeModal(); showToast('Gagal Cleanup', err.message, 'error'); });
+            }
+          }
+        ]);
       });
 
       document.getElementById('change-pw-form').addEventListener('submit', function (e) {
@@ -819,73 +1284,24 @@
           newPassword: document.getElementById('cpw-new').value
         }).then(function () {
           document.getElementById('change-pw-form').reset();
-          showMsg('Password berhasil diubah. Silakan login ulang.', false);
-          document.getElementById('logout-btn').click();
-        }).catch(function (err) { showMsg(err.message, true); });
-      });
-
-      document.getElementById('qris-upload-btn').addEventListener('click', function () {
-        var fileInput = document.getElementById('qris-file-input');
-        var file = fileInput.files && fileInput.files[0];
-        if (!file) {
-          showMsg('Pilih file PNG atau JPEG terlebih dahulu.', true);
-          return;
-        }
-        if (file.size > 2 * 1024 * 1024) {
-          showMsg('Ukuran file maksimal 2 MB.', true);
-          return;
-        }
-        var btn = this;
-        btn.disabled = true;
-        var reader = new FileReader();
-        reader.onload = function () {
-          runAdminGas('adminUploadQrisImage', {
-            fileName: file.name,
-            mimeType: file.type,
-            base64Data: reader.result
-          }).then(function () {
-            showMsg('Gambar QRIS berhasil diunggah.', false);
-            fileInput.value = '';
-            loadDashboard();
-          }).catch(function (err) {
-            showMsg(err.message, true);
-          }).finally(function () {
-            btn.disabled = false;
-          });
-        };
-        reader.readAsDataURL(file);
-      });
-
-      document.getElementById('qris-settings-form').addEventListener('submit', function (e) {
-        e.preventDefault();
-        runAdminGas('adminUpdateQrisSettings', {
-          merchantName: document.getElementById('qris-merchant-name').value.trim(),
-          instructions: document.getElementById('qris-instructions').value.trim(),
-          qrisEnabled: document.getElementById('qris-enabled-chk').checked
-        }).then(function () {
-          showMsg('Pengaturan QRIS disimpan.', false);
-          loadDashboard();
-        }).catch(function (err) {
-          showMsg(err.message, true);
-        });
+          forceRelogin('Password berhasil diubah. Silakan masuk kembali dengan password baru.');
+        }).catch(function (err) { showToast('Gagal Ganti Password', err.message, 'error'); });
       });
 
       document.getElementById('tg-test-btn').addEventListener('click', function () {
         runAdminGas('adminSendTestTelegram')
-          .then(function (r) { showMsg(r.sent ? 'Notifikasi uji terkirim.' : ('Tidak terkirim: ' + (r.reason || r.error)), !r.sent); })
-          .catch(function (err) { showMsg(err.message, true); });
+          .then(function (r) { showToast(r.sent ? 'Telegram Terkirim' : 'Telegram Tidak Terkirim', r.sent ? 'Cek chat admin.' : (r.reason || r.error), r.sent ? 'success' : 'warning'); })
+          .catch(function (err) { showToast('Gagal Test Telegram', err.message, 'error'); });
       });
-
       document.getElementById('tg-install-trigger-btn').addEventListener('click', function () {
         runAdminGas('adminInstallTelegramTrigger')
-          .then(function () { showMsg('Trigger polling terpasang.', false); loadDashboard(); })
-          .catch(function (err) { showMsg(err.message, true); });
+          .then(function () { showToast('Trigger Terpasang', 'Polling 1 menit aktif.', 'success'); loadDashboard(); })
+          .catch(function (err) { showToast('Gagal Pasang Trigger', err.message, 'error'); });
       });
-
       document.getElementById('tg-remove-trigger-btn').addEventListener('click', function () {
         runAdminGas('adminRemoveTelegramTrigger')
-          .then(function (r) { showMsg('Trigger dihapus: ' + r.removed, false); loadDashboard(); })
-          .catch(function (err) { showMsg(err.message, true); });
+          .then(function (r) { showToast('Trigger Dihapus', r.removed + ' trigger dihapus.', 'info'); loadDashboard(); })
+          .catch(function (err) { showToast('Gagal Hapus Trigger', err.message, 'error'); });
       });
     })();
   </script>

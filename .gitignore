@@ -1,0 +1,11 @@
+﻿node_modules/
+.clasprc.json
+.clasp.json
+.env
+.env.*
+!.env.example
+credentials.json
+client_secret*.json
+*.log
+coverage/
+dist/

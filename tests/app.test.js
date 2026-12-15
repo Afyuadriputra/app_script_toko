@@ -1066,3 +1066,128 @@ test('M4-M6: HTML XSS safety, Voice incremental events, Reconciliation, Performa
   const leftoverTest = h.ctx.dbFindWhere_('Products', (p) => String(p.product_id).startsWith('TEST_'));
   assert.equal(leftoverTest.length, 0);
 });
+
+/* =====================================================
+ * SUITE 12: M6-R2 ADMIN PROVISIONING, PASSWORD CHANGE & STORE CONFIG
+ * ===================================================== */
+test('M6-R2 Auth & Store: Provisioning, username/password login, password change, and store config', () => {
+  const h = createGasHarness();
+  h.ctx.initializeDatabase();
+
+  // Weak password rejected
+  assert.throws(() => h.ctx.provisionAdminAccount_('admin', 'weak'), /at least 8 characters/);
+
+  // Provision account with synthetic test password
+  const initPw = 'TestOwnerPass2026!';
+  const prov = h.ctx.provisionAdminAccount_('admin', initPw, { requirePasswordChange: true });
+  assert.equal(prov.provisioned, true);
+  assert.equal(prov.username, 'admin');
+  assert.equal(prov.role, 'SUPER_ADMIN');
+
+  // Idempotent: second call does not overwrite existing account
+  const prov2 = h.ctx.provisionAdminAccount_('admin', 'OtherPass999!', {});
+  assert.equal(prov2.provisioned, false);
+  assert.equal(prov2.alreadyConfigured, true);
+
+  // Wrong username rejected
+  const badUser = h.ctx.adminLogin({ username: 'wronguser', password: initPw });
+  assert.equal(badUser.success, false);
+  assert.equal(badUser.error.code, 'FORBIDDEN');
+
+  // Valid username + password issues sessionToken with passwordChangeRequired=true
+  const loginOk = h.ctx.adminLogin({ username: 'admin', password: initPw });
+  assert.equal(loginOk.success, true);
+  assert.equal(loginOk.data.username, 'admin');
+  assert.equal(loginOk.data.passwordChangeRequired, true);
+  const sess1 = loginOk.data.sessionToken;
+
+  // Change password invalidates existing sessionToken
+  const newPw = 'RotatedStrongPass99!';
+  const cpw = h.ctx.adminChangePassword({ sessionToken: sess1 }, { currentPassword: initPw, newPassword: newPw });
+  assert.equal(cpw.success, true);
+  assert.equal(cpw.data.reauthRequired, true);
+
+  const oldSessCheck = h.ctx.adminCheckSession({ sessionToken: sess1 });
+  assert.equal(oldSessCheck.success, false);
+  assert.equal(oldSessCheck.error.code, 'UNAUTHORIZED');
+
+  // Login with new password succeeds and passwordChangeRequired=false
+  const login2 = h.ctx.adminLogin({ username: 'admin', password: newPw });
+  assert.equal(login2.success, true);
+  assert.equal(login2.data.passwordChangeRequired, false);
+  const auth = { sessionToken: login2.data.sessionToken };
+
+  // Store configuration & product image upload
+  const storeUpd = h.ctx.adminUpdateStoreConfig(auth, {
+    storeName: 'CHICKUROLL Test',
+    storeIsOpen: true,
+    orderExpirationMinutes: 45,
+    lowStockThreshold: 7
+  });
+  assert.equal(storeUpd.success, true);
+  assert.equal(h.ctx.getPublicConfig().data.storeName, 'CHICKUROLL Test');
+
+  const validPngB64 = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00]).toString('base64');
+  const imgUp = h.ctx.adminUploadProductImage(auth, { mimeType: 'image/png', base64Data: validPngB64 });
+  assert.equal(imgUp.success, true);
+  assert.ok(imgUp.data.imageUrl.includes('DRV_FILE_'));
+});
+
+/* =====================================================
+ * SUITE 13: M6-R2 DATABASE INVENTORY, DEMO SEEDING & CLEANUP
+ * ===================================================== */
+test('M6-R2 Seeding: Consolidated setup, 8 demo products, 30 demo orders, analytics isolation & safe cleanup', () => {
+  const h = createGasHarness();
+  const setupPw = 'SetupBootstrap99!';
+
+  // Add a real product before seeding to verify preservation
+  h.ctx.initializeDatabase();
+  h.ctx.provisionAdminAccount_('admin', setupPw, { requirePasswordChange: false });
+  const auth = { sessionToken: h.ctx.adminLogin({ username: 'admin', password: setupPw }).data.sessionToken };
+
+  const realProd = h.ctx.adminCreateProduct(auth, {
+    sku: 'REAL-001', name: 'Real Menu Item', category: 'Real', price: 35000, stock: 20
+  }).data;
+
+  // Run consolidated setup with seedDemo=true
+  const setupRes = h.ctx.runChickurollM6R2Setup({ seedDemo: true });
+  assert.equal(setupRes.success, true);
+  assert.equal(setupRes.demoSeedResult.createdProducts, 8);
+  assert.equal(setupRes.demoSeedResult.createdOrders, 30);
+
+  // Idempotent re-seed creates 0 duplicates
+  const reseed = h.ctx.adminSeedDemoData(auth).data;
+  assert.equal(reseed.createdProducts, 0);
+  assert.equal(reseed.createdOrders, 0);
+
+  // Production analytics excludes DEMO_ orders by default
+  const prodAnalytics = h.ctx.adminGetSalesAnalytics(auth, { includeDemo: false }).data;
+  assert.equal(prodAnalytics.totalOrders, 0);
+  assert.equal(prodAnalytics.totalVerifiedRevenue, 0);
+  assert.equal(prodAnalytics.demoOrdersCount, 30);
+
+  // Demo-included analytics shows seeded demo orders
+  const demoAnalytics = h.ctx.adminGetSalesAnalytics(auth, { includeDemo: true }).data;
+  assert.equal(demoAnalytics.totalOrders, 30);
+  assert.ok(demoAnalytics.totalVerifiedRevenue > 0);
+
+  // Database inventory audit reports exact counts
+  const inv = h.ctx.adminGetDatabaseInventory(auth).data;
+  assert.equal(inv.worksheets.Products.demoRecords, 8);
+  assert.equal(inv.worksheets.Products.businessRecords, 1);
+  assert.equal(inv.worksheets.Orders.demoRecords, 30);
+
+  // Cleanup requires explicit confirmation token and preserves real product
+  const badCleanup = h.ctx.adminCleanupDemoData(auth, 'wrong-confirm');
+  assert.equal(badCleanup.success, false);
+
+  const cleanup = h.ctx.adminCleanupDemoData(auth, 'CONFIRM_REMOVE_DEMO_DATA').data;
+  assert.equal(cleanup.deleted.products, 8);
+  assert.equal(cleanup.deleted.orders, 30);
+  assert.equal(cleanup.reconciliation.healthy, true);
+
+  // Real product is completely intact
+  const stillThere = h.ctx.getPublicProductDetail(realProd.product_id);
+  assert.equal(stillThere.success, true);
+  assert.equal(stillThere.data.sku, 'REAL-001');
+});

@@ -540,6 +540,155 @@ function dbDeleteTestRecord_(sheetName, idField, idValue) {
 }
 
 /**
+ * Delete only records whose primary ID starts strictly with 'DEMO_'.
+ * Never deletes real business records or records matched only by display name.
+ * @param {string} sheetName
+ * @param {string} idField
+ * @return {number} Number of deleted demo rows
+ */
+function dbDeleteDemoRecords_(sheetName, idField) {
+  var sheet = dbGetSheet_(sheetName);
+  var headers = DB_SCHEMAS_[sheetName];
+  var idIndex = headers.indexOf(idField);
+  var lastRow = sheet.getLastRow();
+  if (lastRow <= 1 || idIndex === -1) {
+    return 0;
+  }
+  var values = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
+  var deleted = 0;
+  for (var i = values.length - 1; i >= 0; i--) {
+    var idVal = String(values[i][idIndex] || '');
+    if (idVal.indexOf('DEMO_') === 0) {
+      sheet.deleteRow(i + 2);
+      deleted++;
+    }
+  }
+  return deleted;
+}
+
+/**
+ * Inspect all 7 worksheets and produce a sanitized database inventory report.
+ * Never exposes customer PII or modifies existing records.
+ * @return {Object}
+ */
+function dbInspectInventory() {
+  var db = dbGetSpreadsheet_();
+  var sheetNames = Object.keys(DB_SCHEMAS_);
+  var idFields = {
+    Products: 'product_id',
+    Inventory: 'inventory_id',
+    Orders: 'order_id',
+    Order_Items: 'order_item_id',
+    Payments: 'payment_id',
+    Logs: 'log_id',
+    System_Test: 'Test_ID'
+  };
+
+  var orderIdSet = {};
+  var ordersSheet = db.getSheetByName('Orders');
+  if (ordersSheet && ordersSheet.getLastRow() > 1) {
+    var ordRows = dbReadAll_('Orders');
+    for (var oi = 0; oi < ordRows.length; oi++) {
+      if (ordRows[oi].order_id) {
+        orderIdSet[String(ordRows[oi].order_id)] = true;
+      }
+    }
+  }
+
+  var worksheets = {};
+  for (var i = 0; i < sheetNames.length; i++) {
+    var name = sheetNames[i];
+    var expected = DB_SCHEMAS_[name];
+    var sheet = db.getSheetByName(name);
+    if (!sheet) {
+      worksheets[name] = {
+        exists: false,
+        headerAvailable: false,
+        schemaCompatible: false,
+        totalRecords: 0,
+        activeRecords: null,
+        demoRecords: 0,
+        testRecords: 0,
+        businessRecords: 0,
+        duplicateIds: 0,
+        invalidRecords: 0,
+        missingRelationships: 0
+      };
+      continue;
+    }
+
+    var lastRow = sheet.getLastRow();
+    var headerAvailable = lastRow >= 1;
+    var schemaCompatible = false;
+    if (headerAvailable) {
+      var actualHeaders = sheet.getRange(1, 1, 1, expected.length).getValues()[0];
+      schemaCompatible = JSON.stringify(actualHeaders) === JSON.stringify(expected);
+    }
+
+    var records = lastRow > 1 ? dbReadAll_(name) : [];
+    var idField = idFields[name];
+    var seenIds = {};
+    var duplicateIds = 0;
+    var invalidRecords = 0;
+    var demoRecords = 0;
+    var testRecords = 0;
+    var activeRecords = name === 'Products' ? 0 : null;
+    var missingRelationships = 0;
+
+    for (var r = 0; r < records.length; r++) {
+      var rec = records[r];
+      var idVal = String(rec[idField] || '').trim();
+      if (!idVal) {
+        invalidRecords++;
+      } else {
+        if (seenIds[idVal]) duplicateIds++;
+        seenIds[idVal] = true;
+      }
+
+      if (idVal.indexOf('DEMO_') === 0 || String(rec.reference_id || '').indexOf('DEMO_') === 0) {
+        demoRecords++;
+      } else if (idVal.indexOf('TEST_') === 0 || name === 'System_Test') {
+        testRecords++;
+      }
+
+      if (name === 'Products') {
+        if (rec.is_active === true || String(rec.is_active).toLowerCase() === 'true') {
+          activeRecords++;
+        }
+        if ((Number(rec.price) || 0) < 0 || (Number(rec.stock) || 0) < 0) {
+          invalidRecords++;
+        }
+      }
+
+      if ((name === 'Order_Items' || name === 'Payments') && rec.order_id && !orderIdSet[String(rec.order_id)]) {
+        missingRelationships++;
+      }
+    }
+
+    worksheets[name] = {
+      exists: true,
+      headerAvailable: headerAvailable,
+      schemaCompatible: schemaCompatible,
+      totalRecords: records.length,
+      activeRecords: activeRecords,
+      demoRecords: demoRecords,
+      testRecords: testRecords,
+      businessRecords: Math.max(0, records.length - demoRecords - testRecords),
+      duplicateIds: duplicateIds,
+      invalidRecords: invalidRecords,
+      missingRelationships: missingRelationships
+    };
+  }
+
+  return {
+    databaseName: db.getName(),
+    timezone: db.getSpreadsheetTimeZone(),
+    inspectedAt: dbNowIso_(),
+    worksheets: worksheets
+  };
+}
+
+/**
  * Write a sanitized audit/event log entry to the Logs worksheet.
  * Never throws to avoid masking primary business errors.
  * @param {string} level

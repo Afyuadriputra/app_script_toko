@@ -524,11 +524,16 @@
           .then(function (results) {
             publicConfig = results[0];
             catalog = results[1] || [];
-            document.getElementById('app-title').textContent = publicConfig.appName || 'CHICKUROLL Smart Sales';
-            document.getElementById('env-badge').textContent = (publicConfig.environment || 'dev').toUpperCase() + ' | ' + (publicConfig.timezone || 'Asia/Jakarta');
+            var hasDemo = catalog.some(function (p) { return String(p.product_id || '').indexOf('DEMO_') === 0; });
+            document.getElementById('app-title').textContent = publicConfig.storeName || publicConfig.appName || 'CHICKUROLL Smart Sales';
+            document.getElementById('env-badge').textContent = (publicConfig.storeIsOpen ? 'BUKA' : 'TUTUP') +
+              (hasDemo ? ' | MODE DEMO' : '') + ' | ' + (publicConfig.timezone || 'Asia/Jakarta');
 
             var checkoutBtn = document.getElementById('checkout-btn');
-            if (publicConfig.checkoutEnabled === false) {
+            if (publicConfig.storeIsOpen === false) {
+              checkoutBtn.disabled = true;
+              checkoutBtn.textContent = 'Toko Sedang Tutup';
+            } else if (publicConfig.checkoutEnabled === false) {
               checkoutBtn.disabled = true;
               checkoutBtn.textContent = 'Checkout Nonaktif (QRIS Belum Aktif)';
             } else {

@@ -67,6 +67,11 @@ All sensitive values are stored in **Apps Script Properties** (never in source c
   - `ADMIN_WEB_AUTH_ENABLED` (`true` to enable web admin RPCs; default `false` fail-closed)
   - `ADMIN_EMAILS` and/or `ADMIN_ACCESS_TOKEN_HASH` (SHA-256 hex digest of admin token)
 
+### M6-R2 Consolidated Setup & Demo Seeding
+1. In Apps Script Editor **Project Settings → Script Properties**, temporarily add `ADMIN_BOOTSTRAP_PASSWORD` with your chosen initial password (min 8 chars, letters + numbers), then run `runChickurollM6R2Setup({ seedDemo: true })` in [Code.js](file:///d:/Kuliah/joki/radit/web%20app%20script/src/Code.js).
+2. `ADMIN_BOOTSTRAP_PASSWORD` is automatically deleted after hashing; log in at `?page=admin` with username `admin` and change your password in the **Telegram, Voice & Sistem** tab.
+3. To remove demo data (`DEMO_`) before production, click **Hapus Data Demo (DEMO_)** in the Admin Dashboard.
+
 ## Testing & Clasp Synchronization
 
 ```powershell

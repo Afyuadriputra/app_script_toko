@@ -1415,11 +1415,38 @@ function salesGetAnalytics(params) {
   var opts = params || {};
   var startDate = String(opts.startDate || '').trim();
   var endDate = String(opts.endDate || '').trim();
+  var includeDemo = Boolean(opts.includeDemo);
 
-  var orders = dbReadAll_('Orders');
-  var payments = dbReadAll_('Payments');
-  var items = dbReadAll_('Order_Items');
+  var allOrders = dbReadAll_('Orders');
+  var allPayments = dbReadAll_('Payments');
+  var allItems = dbReadAll_('Order_Items');
   var lowStock = salesGetLowStockProducts(SALES_LOW_STOCK_THRESHOLD_);
+
+  var demoOrderCount = 0;
+  var orders = [];
+  for (var oi = 0; oi < allOrders.length; oi++) {
+    var isDemoOrd = String(allOrders[oi].order_id || '').indexOf('DEMO_') === 0;
+    if (isDemoOrd) demoOrderCount++;
+    if (includeDemo || !isDemoOrd) {
+      orders.push(allOrders[oi]);
+    }
+  }
+
+  var payments = [];
+  for (var pi = 0; pi < allPayments.length; pi++) {
+    var isDemoPay = String(allPayments[pi].order_id || '').indexOf('DEMO_') === 0;
+    if (includeDemo || !isDemoPay) {
+      payments.push(allPayments[pi]);
+    }
+  }
+
+  var items = [];
+  for (var ii = 0; ii < allItems.length; ii++) {
+    var isDemoItem = String(allItems[ii].order_id || '').indexOf('DEMO_') === 0;
+    if (includeDemo || !isDemoItem) {
+      items.push(allItems[ii]);
+    }
+  }
 
   var now = new Date();
   var todayJakarta = Utilities.formatDate(now, 'Asia/Jakarta', 'yyyy-MM-dd');
@@ -1537,7 +1564,9 @@ function salesGetAnalytics(params) {
     bestSellingProduct: bestSellingProduct,
     bestSellingProducts: bestSellingProducts.slice(0, 5),
     lowStockProducts: lowStock,
-    pendingPaymentCount: pendingPaymentCount
+    pendingPaymentCount: pendingPaymentCount,
+    includeDemo: includeDemo,
+    demoOrdersCount: demoOrderCount
   };
 }
 
@@ -1640,5 +1669,314 @@ function salesGetSystemReconciliation() {
     issueCount: issues.length,
     issues: issues,
     checkedAt: dbNowIso_()
+  };
+}
+
+/* =====================================================
+ * DEMO DATABASE SEEDING & CLEANUP ENGINE (M6-R2)
+ * ===================================================== */
+
+var DEMO_PRODUCTS_CATALOG_ = [
+  { sku: 'DEMO-CK001', name: 'Chickuroll Original', category: 'Chicken Roll', price: 12000, stock: 50 },
+  { sku: 'DEMO-CK002', name: 'Chickuroll Spicy', category: 'Chicken Roll', price: 15000, stock: 40 },
+  { sku: 'DEMO-CK003', name: 'Chickuroll Cheese', category: 'Chicken Roll', price: 18000, stock: 35 },
+  { sku: 'DEMO-CK004', name: 'Chickuroll Teriyaki', category: 'Chicken Roll', price: 17000, stock: 30 },
+  { sku: 'DEMO-CK005', name: 'Chickuroll Mentai', category: 'Chicken Roll', price: 20000, stock: 25 },
+  { sku: 'DEMO-CK006', name: 'Chickuroll BBQ', category: 'Chicken Roll', price: 17000, stock: 30 },
+  { sku: 'DEMO-CK007', name: 'Chickuroll Combo', category: 'Paket', price: 25000, stock: 20 },
+  { sku: 'DEMO-CK008', name: 'Chickuroll Family Pack', category: 'Paket', price: 55000, stock: 15 }
+];
+
+/**
+ * Return exact counts of DEMO_ records across business worksheets.
+ * @return {Object}
+ */
+function salesGetDemoCounts() {
+  var products = dbFindWhere_('Products', function (r) { return String(r.product_id || '').indexOf('DEMO_') === 0; });
+  var inventory = dbFindWhere_('Inventory', function (r) { return String(r.inventory_id || '').indexOf('DEMO_') === 0; });
+  var orders = dbFindWhere_('Orders', function (r) { return String(r.order_id || '').indexOf('DEMO_') === 0; });
+  var items = dbFindWhere_('Order_Items', function (r) { return String(r.order_item_id || '').indexOf('DEMO_') === 0; });
+  var payments = dbFindWhere_('Payments', function (r) { return String(r.payment_id || '').indexOf('DEMO_') === 0; });
+
+  return {
+    products: products.length,
+    inventory: inventory.length,
+    orders: orders.length,
+    orderItems: items.length,
+    payments: payments.length
+  };
+}
+
+/**
+ * Preview what demo seeding would create without mutating the database.
+ * @return {Object}
+ */
+function salesPreviewDemoSeed() {
+  var existingProducts = dbReadAll_('Products');
+  var existingSkus = {};
+  for (var i = 0; i < existingProducts.length; i++) {
+    existingSkus[String(existingProducts[i].sku || '').toUpperCase()] = true;
+  }
+  var productsToCreate = 0;
+  for (var j = 0; j < DEMO_PRODUCTS_CATALOG_.length; j++) {
+    if (!existingSkus[DEMO_PRODUCTS_CATALOG_[j].sku]) {
+      productsToCreate++;
+    }
+  }
+  var counts = salesGetDemoCounts();
+  var ordersToCreate = Math.max(0, 30 - counts.orders);
+
+  return {
+    targetDemoProducts: DEMO_PRODUCTS_CATALOG_.length,
+    productsToCreate: productsToCreate,
+    targetDemoOrders: 30,
+    ordersToCreate: ordersToCreate,
+    currentDemoCounts: counts
+  };
+}
+
+/**
+ * Idempotently seed 8 demo products and 30 representative demo transactions.
+ * Uses DEMO_ prefixes, synthetic customer info, and never triggers Telegram.
+ * @param {string=} actor
+ * @return {Object}
+ */
+function salesSeedDemoData(actor) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  var createdProducts = 0;
+  var createdOrders = 0;
+
+  try {
+    var existingProducts = dbReadAll_('Products');
+    var productBySku = {};
+    for (var i = 0; i < existingProducts.length; i++) {
+      productBySku[String(existingProducts[i].sku || '').toUpperCase()] = existingProducts[i];
+    }
+
+    var now = dbNowIso_();
+    var newProdRows = [];
+    var newInvRows = [];
+    var demoProductsList = [];
+
+    for (var p = 0; p < DEMO_PRODUCTS_CATALOG_.length; p++) {
+      var spec = DEMO_PRODUCTS_CATALOG_[p];
+      if (productBySku[spec.sku]) {
+        demoProductsList.push(productBySku[spec.sku]);
+        continue;
+      }
+      var prodId = 'DEMO_PRD_' + String(p + 1).padStart(3, '0');
+      var prodRec = {
+        product_id: prodId,
+        sku: spec.sku,
+        name: spec.name,
+        description: '[DEMO] Menu simulasi pengembangan - ' + spec.name,
+        category: spec.category,
+        price: spec.price,
+        stock: spec.stock,
+        image_url: '',
+        is_active: true,
+        created_at: now,
+        updated_at: now
+      };
+      newProdRows.push(prodRec);
+      newInvRows.push({
+        inventory_id: 'DEMO_INV_INIT_' + String(p + 1).padStart(3, '0'),
+        product_id: prodId,
+        movement_type: 'STOCK_IN',
+        quantity: spec.stock,
+        stock_before: 0,
+        stock_after: spec.stock,
+        reference_id: prodId,
+        idempotency_key: 'DEMO_INIT_' + spec.sku,
+        note: '[DEMO] Initial demo stock',
+        created_by: actor || 'demo-seeder',
+        created_at: now
+      });
+      demoProductsList.push(prodRec);
+      createdProducts++;
+    }
+
+    if (newProdRows.length > 0) {
+      dbInsertMany_('Products', newProdRows);
+      dbInsertMany_('Inventory', newInvRows);
+    }
+
+    // Seed 30 representative demo orders if not already present
+    var existingOrders = dbReadAll_('Orders');
+    var existingDemoOrderIds = {};
+    for (var eo = 0; eo < existingOrders.length; eo++) {
+      if (String(existingOrders[eo].order_id || '').indexOf('DEMO_') === 0) {
+        existingDemoOrderIds[existingOrders[eo].order_id] = true;
+      }
+    }
+
+    var stateCombos = [
+      { orderStatus: ORDER_STATUSES_.COMPLETED, paymentStatus: PAYMENT_STATUSES_.PAID },
+      { orderStatus: ORDER_STATUSES_.READY, paymentStatus: PAYMENT_STATUSES_.PAID },
+      { orderStatus: ORDER_STATUSES_.PROCESSING, paymentStatus: PAYMENT_STATUSES_.PAID },
+      { orderStatus: ORDER_STATUSES_.CONFIRMED, paymentStatus: PAYMENT_STATUSES_.PAID },
+      { orderStatus: ORDER_STATUSES_.PENDING_PAYMENT, paymentStatus: PAYMENT_STATUSES_.PENDING_VERIFICATION },
+      { orderStatus: ORDER_STATUSES_.PENDING_PAYMENT, paymentStatus: PAYMENT_STATUSES_.UNPAID },
+      { orderStatus: ORDER_STATUSES_.PENDING_PAYMENT, paymentStatus: PAYMENT_STATUSES_.REJECTED },
+      { orderStatus: ORDER_STATUSES_.CANCELLED, paymentStatus: PAYMENT_STATUSES_.UNPAID },
+      { orderStatus: ORDER_STATUSES_.EXPIRED, paymentStatus: PAYMENT_STATUSES_.UNPAID }
+    ];
+    var orderTypes = ['PICKUP', 'DINE_IN', 'DELIVERY'];
+
+    var orderRows = [];
+    var itemRows = [];
+    var paymentRows = [];
+    var ordInvRows = [];
+    var baseMs = Date.now();
+
+    for (var idx = 1; idx <= 30; idx++) {
+      var ordId = 'DEMO_ORD_' + String(idx).padStart(3, '0');
+      if (existingDemoOrderIds[ordId]) {
+        continue;
+      }
+      var combo = stateCombos[(idx - 1) % stateCombos.length];
+      var prod = demoProductsList[(idx - 1) % demoProductsList.length];
+      var qty = ((idx - 1) % 3) + 1;
+      var unitPrice = Number(prod.price) || 12000;
+      var subtotal = unitPrice * qty;
+      var createdIso = new Date(baseMs - (30 - idx) * 3600000).toISOString();
+      var expIso = new Date(baseMs - (30 - idx) * 3600000 + 1800000).toISOString();
+      var ordNum = 'DEMO-CR-' + String(idx).padStart(3, '0');
+      var isPaid = combo.paymentStatus === PAYMENT_STATUSES_.PAID;
+      var isReleased = combo.orderStatus === ORDER_STATUSES_.CANCELLED || combo.orderStatus === ORDER_STATUSES_.EXPIRED;
+
+      orderRows.push({
+        order_id: ordId,
+        order_number: ordNum,
+        lookup_token: 'demo_tok_' + String(idx).padStart(3, '0'),
+        customer_name: 'Pelanggan Demo ' + String(idx).padStart(3, '0'),
+        customer_phone: '08000000' + String(idx).padStart(3, '0'),
+        order_type: orderTypes[(idx - 1) % orderTypes.length],
+        subtotal: subtotal,
+        discount: 0,
+        total: subtotal,
+        order_status: combo.orderStatus,
+        payment_status: combo.paymentStatus,
+        idempotency_key: 'DEMO_IDEMP_' + String(idx).padStart(3, '0'),
+        expires_at: expIso,
+        notes: '[DEMO] Transaksi simulasi',
+        created_at: createdIso,
+        updated_at: createdIso
+      });
+
+      itemRows.push({
+        order_item_id: 'DEMO_OIT_' + String(idx).padStart(3, '0'),
+        order_id: ordId,
+        product_id: prod.product_id,
+        product_name: prod.name,
+        unit_price: unitPrice,
+        quantity: qty,
+        subtotal: subtotal,
+        created_at: createdIso
+      });
+
+      paymentRows.push({
+        payment_id: 'DEMO_PAY_' + String(idx).padStart(3, '0'),
+        order_id: ordId,
+        payment_method: 'QRIS',
+        amount: subtotal,
+        payment_status: combo.paymentStatus,
+        payment_reference: combo.paymentStatus === PAYMENT_STATUSES_.UNPAID ? '' : ('DEMO-REF-' + String(idx).padStart(3, '0')),
+        verification_note: isPaid ? '[DEMO] Verified' : '',
+        verified_by: isPaid ? (actor || 'demo-seeder') : '',
+        verified_at: isPaid ? createdIso : '',
+        created_at: createdIso,
+        updated_at: createdIso
+      });
+
+      var stockVal = Number(prod.stock) || 20;
+      ordInvRows.push({
+        inventory_id: 'DEMO_INV_RES_' + String(idx).padStart(3, '0'),
+        product_id: prod.product_id,
+        movement_type: 'RESERVATION',
+        quantity: qty,
+        stock_before: stockVal,
+        stock_after: Math.max(0, stockVal - qty),
+        reference_id: ordId,
+        idempotency_key: 'DEMO_RES_' + String(idx).padStart(3, '0'),
+        note: '[DEMO] Reservation for ' + ordNum,
+        created_by: actor || 'demo-seeder',
+        created_at: createdIso
+      });
+
+      if (isReleased) {
+        ordInvRows.push({
+          inventory_id: 'DEMO_INV_REL_' + String(idx).padStart(3, '0'),
+          product_id: prod.product_id,
+          movement_type: 'RELEASE',
+          quantity: qty,
+          stock_before: Math.max(0, stockVal - qty),
+          stock_after: stockVal,
+          reference_id: ordId,
+          idempotency_key: 'DEMO_REL_' + String(idx).padStart(3, '0'),
+          note: '[DEMO] Release for ' + ordNum,
+          created_by: actor || 'demo-seeder',
+          created_at: createdIso
+        });
+      }
+
+      createdOrders++;
+    }
+
+    if (orderRows.length > 0) {
+      dbInsertMany_('Orders', orderRows);
+      dbInsertMany_('Order_Items', itemRows);
+      dbInsertMany_('Payments', paymentRows);
+      dbInsertMany_('Inventory', ordInvRows);
+    }
+
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+
+  dbLog_('INFO', 'Sales', 'DEMO_DATA_SEEDED', 'DEMO', 'Created ' + createdProducts + ' demo products, ' + createdOrders + ' demo orders');
+  return {
+    createdProducts: createdProducts,
+    createdOrders: createdOrders,
+    counts: salesGetDemoCounts()
+  };
+}
+
+/**
+ * Safely remove ONLY DEMO_-prefixed records while preserving all real business data.
+ * @param {string} confirmToken
+ * @param {string=} actor
+ * @return {Object}
+ */
+function salesCleanupDemoData(confirmToken, actor) {
+  if (confirmToken !== 'CONFIRM_REMOVE_DEMO_DATA') {
+    throw SalesError_('VALIDATION_ERROR', 'Explicit confirmation token CONFIRM_REMOVE_DEMO_DATA is required.');
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  var deleted;
+
+  try {
+    deleted = {
+      payments: dbDeleteDemoRecords_('Payments', 'payment_id'),
+      orderItems: dbDeleteDemoRecords_('Order_Items', 'order_item_id'),
+      orders: dbDeleteDemoRecords_('Orders', 'order_id'),
+      inventory: dbDeleteDemoRecords_('Inventory', 'inventory_id'),
+      products: dbDeleteDemoRecords_('Products', 'product_id')
+    };
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+
+  var reconciliation = salesGetSystemReconciliation();
+  dbLog_('INFO', 'Sales', 'DEMO_DATA_CLEANED', actor || 'admin', 'Removed demo records: ' + JSON.stringify(deleted));
+  return {
+    deleted: deleted,
+    remainingDemoCounts: salesGetDemoCounts(),
+    reconciliation: reconciliation
   };
 }

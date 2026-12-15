@@ -60,16 +60,27 @@
     <div id="admin-msg" class="status-msg" role="status" aria-live="polite"></div>
     <div id="voice-fallback-banner" class="voice-banner"></div>
 
-    <section id="auth-gate" class="card">
-      <h3 style="margin-top:0;">Login Administrator</h3>
-      <p class="muted">Autentikasi diverifikasi di server dan menerbitkan session token berbatas waktu. Kredensial tidak disimpan secara persisten di browser.</p>
-      <div class="row-form">
-        <input type="password" id="admin-token-input" placeholder="Administrator Access Token" style="min-width:260px;" autocomplete="off">
-        <button type="button" id="login-btn">Masuk</button>
-      </div>
+    <section id="auth-gate" class="card" style="max-width:440px; margin:24px auto;">
+      <h3 style="margin-top:0;">CHICKUROLL Admin Login</h3>
+      <p class="muted">Masuk menggunakan akun administrator yang telah diprovisioning. Sesi menggunakan token sementara dan tidak menyimpan password di browser.</p>
+      <form id="login-form">
+        <div style="margin-bottom:10px;">
+          <label for="admin-username-input" class="muted" style="display:block; margin-bottom:4px;">Username</label>
+          <input type="text" id="admin-username-input" placeholder="admin" value="admin" required autocomplete="username" style="width:100%;">
+        </div>
+        <div style="margin-bottom:12px;">
+          <label for="admin-token-input" class="muted" style="display:block; margin-bottom:4px;">Password</label>
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="admin-token-input" placeholder="Masukkan password" required autocomplete="current-password" style="flex:1;">
+            <button type="button" id="toggle-pw-btn" class="secondary" aria-label="Tampilkan atau sembunyikan password">Tampilkan</button>
+          </div>
+        </div>
+        <button type="submit" id="login-btn" style="width:100%;">Masuk Dashboard</button>
+      </form>
     </section>
 
     <div id="dashboard-content" style="display:none;">
+      <div id="pw-change-banner" class="voice-banner" style="display:none;">Peringatan Keamanan: Anda masih menggunakan password sementara. Segera ganti password di tab "Telegram, Voice &amp; Sistem".</div>
       <div class="row-form">
         <button type="button" id="refresh-all-btn">Refresh Semua</button>
         <button type="button" id="expire-orders-btn" class="secondary">Proses Pesanan Kedaluwarsa</button>
@@ -91,6 +102,7 @@
           <label class="muted">Filter Periode:</label>
           <input type="date" id="analytics-start">
           <input type="date" id="analytics-end">
+          <label class="muted"><input type="checkbox" id="analytics-include-demo"> Sertakan Data Demo</label>
           <button type="button" id="analytics-filter-btn" class="secondary">Terapkan</button>
         </div>
         <div class="stats" id="analytics-stats"></div>
@@ -136,6 +148,9 @@
             <input type="text" id="prod-cat" placeholder="Kategori" required>
             <input type="number" id="prod-price" placeholder="Harga (Rp)" min="0" required>
             <input type="number" id="prod-stock" placeholder="Stok Awal" min="0" required>
+            <input type="url" id="prod-img-url" placeholder="URL Foto Produk (opsional)">
+            <input type="file" id="prod-img-file" accept="image/png,image/jpeg" aria-label="Unggah Foto Produk">
+            <button type="button" id="prod-img-upload-btn" class="secondary">Unggah Foto</button>
             <button type="submit">Tambah Produk</button>
           </form>
           <div style="overflow-x:auto;">
@@ -193,6 +208,46 @@
             <button type="button" id="tg-install-trigger-btn">Pasang Trigger Polling (1 Menit)</button>
             <button type="button" id="tg-remove-trigger-btn" class="danger">Hapus Trigger Polling</button>
           </div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-top:0;">Pengaturan Toko</h3>
+          <form id="store-config-form">
+            <div class="row-form">
+              <input type="text" id="store-name" placeholder="Nama Toko" required>
+              <input type="text" id="store-contact" placeholder="Kontak Toko (opsional)">
+              <input type="text" id="store-open" placeholder="Jam Buka (mis. 09:00)">
+              <input type="text" id="store-close" placeholder="Jam Tutup (mis. 21:00)">
+              <label><input type="checkbox" id="store-is-open"> Toko Buka</label>
+            </div>
+            <div class="row-form">
+              <input type="text" id="store-address" placeholder="Alamat Toko (opsional)" style="flex:1; min-width:220px;">
+              <input type="number" id="store-exp-min" placeholder="Kedaluwarsa Order (menit)" min="5" max="1440">
+              <input type="number" id="store-low-stock" placeholder="Batas Stok Menipis" min="0" max="1000">
+            </div>
+            <div class="row-form">
+              <textarea id="store-desc" rows="2" placeholder="Deskripsi singkat toko" style="width:100%; max-width:540px;"></textarea>
+            </div>
+            <button type="submit">Simpan Pengaturan Toko</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-top:0;">Manajemen Data Demo (Development)</h3>
+          <div id="demo-counts-box" class="muted" style="margin-bottom:10px;">Memuat jumlah data demo...</div>
+          <div class="row-form">
+            <button type="button" id="demo-seed-btn">Isi Data Demo (8 Produk, 30 Transaksi)</button>
+            <button type="button" id="demo-cleanup-btn" class="danger">Hapus Data Demo (DEMO_)</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-top:0;">Keamanan Akun &amp; Ganti Password</h3>
+          <form id="change-pw-form" class="row-form">
+            <input type="password" id="cpw-current" placeholder="Password Saat Ini" required autocomplete="current-password">
+            <input type="password" id="cpw-new" placeholder="Password Baru (min 8 kar, huruf+angka)" required autocomplete="new-password">
+            <button type="submit">Ganti Password</button>
+          </form>
         </div>
 
         <div class="card">
@@ -581,14 +636,17 @@
       function loadDashboard() {
         var startD = document.getElementById('analytics-start').value;
         var endD = document.getElementById('analytics-end').value;
+        var includeDemo = document.getElementById('analytics-include-demo').checked;
         Promise.all([
-          runAdminGas('adminGetSalesAnalytics', { startDate: startD, endDate: endD }),
+          runAdminGas('adminGetSalesAnalytics', { startDate: startD, endDate: endD, includeDemo: includeDemo }),
           runAdminGas('adminListPendingPayments'),
           runAdminGas('adminListOrders', { page: 1, pageSize: 50 }),
           runAdminGas('adminListProducts', {}),
           runAdminGas('adminGetQrisConfig'),
           runAdminGas('adminGetTelegramHealth'),
-          runAdminGas('adminGetSystemReconciliation')
+          runAdminGas('adminGetSystemReconciliation'),
+          runAdminGas('adminGetStoreConfig'),
+          runAdminGas('adminGetDemoCounts')
         ]).then(function (res) {
           renderAnalytics(res[0]);
           renderPendingPayments(res[1]);
@@ -596,6 +654,18 @@
           renderProducts(res[3]);
           renderQrisConfig(res[4]);
           renderSystemHealth(res[5], res[6]);
+          var sc = res[7] || {};
+          document.getElementById('store-name').value = sc.storeName || '';
+          document.getElementById('store-contact').value = sc.storeContact || '';
+          document.getElementById('store-open').value = sc.storeOpenHours || '';
+          document.getElementById('store-close').value = sc.storeCloseHours || '';
+          document.getElementById('store-is-open').checked = Boolean(sc.storeIsOpen);
+          document.getElementById('store-address').value = sc.storeAddress || '';
+          document.getElementById('store-exp-min').value = sc.orderExpirationMinutes || 30;
+          document.getElementById('store-low-stock').value = sc.lowStockThreshold || 5;
+          document.getElementById('store-desc').value = sc.storeDescription || '';
+          var dc = res[8] || {};
+          document.getElementById('demo-counts-box').textContent = 'Data Demo Saat Ini — Produk: ' + (dc.products || 0) + ', Pesanan: ' + (dc.orders || 0) + ', Item: ' + (dc.orderItems || 0) + ', Pembayaran: ' + (dc.payments || 0);
           document.getElementById('sync-status').textContent = 'Sinkron: ' + new Date().toLocaleTimeString('id-ID');
         }).catch(function (err) {
           showMsg(err.message, true);
@@ -603,13 +673,24 @@
       }
 
       /* Event Handlers */
-      document.getElementById('login-btn').addEventListener('click', function () {
-        var tokenVal = document.getElementById('admin-token-input').value.trim();
-        var btn = this;
+      document.getElementById('toggle-pw-btn').addEventListener('click', function () {
+        var inp = document.getElementById('admin-token-input');
+        var isHidden = inp.type === 'password';
+        inp.type = isHidden ? 'text' : 'password';
+        this.textContent = isHidden ? 'Sembunyikan' : 'Tampilkan';
+      });
+
+      document.getElementById('login-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var usernameVal = document.getElementById('admin-username-input').value.trim();
+        var passwordVal = document.getElementById('admin-token-input').value;
+        var btn = document.getElementById('login-btn');
         btn.disabled = true;
+        btn.textContent = 'Memverifikasi...';
         google.script.run
           .withSuccessHandler(function (res) {
             btn.disabled = false;
+            btn.textContent = 'Masuk Dashboard';
             if (!res || !res.success) {
               showMsg((res && res.error && res.error.message) ? res.error.message : 'Login gagal.', true);
               return;
@@ -618,7 +699,8 @@
             document.getElementById('admin-token-input').value = '';
             document.getElementById('auth-gate').style.display = 'none';
             document.getElementById('dashboard-content').style.display = 'block';
-            document.getElementById('admin-actor').textContent = 'Sesi: ' + res.data.actor;
+            document.getElementById('admin-actor').textContent = 'Sesi: ' + res.data.username + ' (' + res.data.role + ')';
+            document.getElementById('pw-change-banner').style.display = res.data.passwordChangeRequired ? 'block' : 'none';
             showMsg('Login berhasil.', false);
             lastOrderPollIso = new Date().toISOString();
             loadDashboard();
@@ -627,9 +709,10 @@
           })
           .withFailureHandler(function (err) {
             btn.disabled = false;
+            btn.textContent = 'Masuk Dashboard';
             showMsg(err && err.message ? err.message : 'Login error.', true);
           })
-          .adminLogin({ adminToken: tokenVal });
+          .adminLogin({ username: usernameVal, password: passwordVal });
       });
 
       document.getElementById('logout-btn').addEventListener('click', function () {
@@ -651,6 +734,28 @@
           .catch(function (err) { showMsg(err.message, true); });
       });
 
+      document.getElementById('prod-img-upload-btn').addEventListener('click', function () {
+        var fileInput = document.getElementById('prod-img-file');
+        var file = fileInput.files && fileInput.files[0];
+        if (!file) { showMsg('Pilih file PNG atau JPEG terlebih dahulu.', true); return; }
+        if (file.size > 2 * 1024 * 1024) { showMsg('Ukuran file maksimal 2 MB.', true); return; }
+        var btn = this;
+        btn.disabled = true;
+        var reader = new FileReader();
+        reader.onload = function () {
+          runAdminGas('adminUploadProductImage', {
+            fileName: file.name,
+            mimeType: file.type,
+            base64Data: reader.result
+          }).then(function (r) {
+            document.getElementById('prod-img-url').value = r.imageUrl;
+            showMsg('Foto produk diunggah.', false);
+          }).catch(function (err) { showMsg(err.message, true); })
+            .finally(function () { btn.disabled = false; });
+        };
+        reader.readAsDataURL(file);
+      });
+
       document.getElementById('create-product-form').addEventListener('submit', function (e) {
         e.preventDefault();
         runAdminGas('adminCreateProduct', {
@@ -659,6 +764,7 @@
           category: document.getElementById('prod-cat').value.trim(),
           price: parseInt(document.getElementById('prod-price').value, 10),
           stock: parseInt(document.getElementById('prod-stock').value, 10),
+          image_url: document.getElementById('prod-img-url').value.trim(),
           is_active: true
         }).then(function () {
           showMsg('Produk ditambahkan.', false);
@@ -667,6 +773,55 @@
         }).catch(function (err) {
           showMsg(err.message, true);
         });
+      });
+
+      document.getElementById('store-config-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        runAdminGas('adminUpdateStoreConfig', {
+          storeName: document.getElementById('store-name').value.trim(),
+          storeContact: document.getElementById('store-contact').value.trim(),
+          storeOpenHours: document.getElementById('store-open').value.trim(),
+          storeCloseHours: document.getElementById('store-close').value.trim(),
+          storeIsOpen: document.getElementById('store-is-open').checked,
+          storeAddress: document.getElementById('store-address').value.trim(),
+          orderExpirationMinutes: parseInt(document.getElementById('store-exp-min').value, 10) || 30,
+          lowStockThreshold: parseInt(document.getElementById('store-low-stock').value, 10) || 5,
+          storeDescription: document.getElementById('store-desc').value.trim()
+        }).then(function () {
+          showMsg('Pengaturan toko disimpan.', false);
+          loadDashboard();
+        }).catch(function (err) { showMsg(err.message, true); });
+      });
+
+      document.getElementById('demo-seed-btn').addEventListener('click', function () {
+        var btn = this;
+        btn.disabled = true;
+        runAdminGas('adminSeedDemoData')
+          .then(function (r) { showMsg('Data demo diisi: ' + r.createdProducts + ' produk, ' + r.createdOrders + ' transaksi.', false); loadDashboard(); })
+          .catch(function (err) { showMsg(err.message, true); })
+          .finally(function () { btn.disabled = false; });
+      });
+
+      document.getElementById('demo-cleanup-btn').addEventListener('click', function () {
+        if (!window.confirm('Hapus semua data demo (DEMO_)? Data bisnis asli tidak akan disentuh.')) return;
+        var btn = this;
+        btn.disabled = true;
+        runAdminGas('adminCleanupDemoData', 'CONFIRM_REMOVE_DEMO_DATA')
+          .then(function () { showMsg('Data demo berhasil dibersihkan.', false); loadDashboard(); })
+          .catch(function (err) { showMsg(err.message, true); })
+          .finally(function () { btn.disabled = false; });
+      });
+
+      document.getElementById('change-pw-form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        runAdminGas('adminChangePassword', {
+          currentPassword: document.getElementById('cpw-current').value,
+          newPassword: document.getElementById('cpw-new').value
+        }).then(function () {
+          document.getElementById('change-pw-form').reset();
+          showMsg('Password berhasil diubah. Silakan login ulang.', false);
+          document.getElementById('logout-btn').click();
+        }).catch(function (err) { showMsg(err.message, true); });
       });
 
       document.getElementById('qris-upload-btn').addEventListener('click', function () {

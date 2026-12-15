@@ -47,6 +47,7 @@ function chickurollConfig_() {
   }
 
   config.ORDER_EXPIRATION_MINUTES = String(props.getProperty('ORDER_EXPIRATION_MINUTES') || '30').trim();
+  config.LOW_STOCK_THRESHOLD = String(props.getProperty('LOW_STOCK_THRESHOLD') || '5').trim();
   config.QRIS_IMAGE_URL = String(props.getProperty('QRIS_IMAGE_URL') || '').trim();
   config.QRIS_ENABLED = String(props.getProperty('QRIS_ENABLED') || 'true').trim().toLowerCase();
   config.QRIS_MERCHANT_NAME = String(props.getProperty('QRIS_MERCHANT_NAME') || '').trim();
@@ -56,6 +57,18 @@ function chickurollConfig_() {
   ).trim();
   config.QRIS_VERSION = String(props.getProperty('QRIS_VERSION') || '0').trim();
   config.ADMIN_WEB_AUTH_ENABLED = String(props.getProperty('ADMIN_WEB_AUTH_ENABLED') || 'false').trim().toLowerCase();
+  config.ADMIN_USERNAME = String(props.getProperty('ADMIN_USERNAME') || '').trim();
+  config.ADMIN_ROLE = String(props.getProperty('ADMIN_ROLE') || 'SUPER_ADMIN').trim();
+  config.ADMIN_PASSWORD_CHANGE_REQUIRED = String(props.getProperty('ADMIN_PASSWORD_CHANGE_REQUIRED') || 'false').trim().toLowerCase();
+  config.STORE_NAME = String(props.getProperty('STORE_NAME') || 'CHICKUROLL').trim();
+  config.STORE_DESCRIPTION = String(props.getProperty('STORE_DESCRIPTION') || '').trim();
+  config.STORE_LOGO_URL = String(props.getProperty('STORE_LOGO_URL') || '').trim();
+  config.STORE_CONTACT = String(props.getProperty('STORE_CONTACT') || '').trim();
+  config.STORE_ADDRESS = String(props.getProperty('STORE_ADDRESS') || '').trim();
+  config.STORE_OPEN_HOURS = String(props.getProperty('STORE_OPEN_HOURS') || '').trim();
+  config.STORE_CLOSE_HOURS = String(props.getProperty('STORE_CLOSE_HOURS') || '').trim();
+  config.STORE_IS_OPEN = String(props.getProperty('STORE_IS_OPEN') || 'true').trim().toLowerCase();
+  config.STORE_CURRENCY = String(props.getProperty('STORE_CURRENCY') || 'IDR').trim();
 
   return config;
 }
@@ -265,6 +278,68 @@ function authVerifyAdminSecret_(providedToken) {
   return constantTimeEquals_(sha256Hex_(providedToken), expectedHash);
 }
 
+function authValidatePasswordStrength_(password) {
+  var pw = String(password || '');
+  if (pw.length < 8) {
+    throw SalesError_('VALIDATION_ERROR', 'Password must be at least 8 characters.');
+  }
+  if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) {
+    throw SalesError_('VALIDATION_ERROR', 'Password must contain both letters and numbers.');
+  }
+  return pw;
+}
+
+/**
+ * Owner-only internal account provisioning helper.
+ * Never overwrites an existing account unless forceReset is explicitly true.
+ * @param {string} username
+ * @param {string} password
+ * @param {Object=} options
+ * @return {Object}
+ */
+function provisionAdminAccount_(username, password, options) {
+  var opts = options || {};
+  var props = PropertiesService.getScriptProperties();
+  var existingHash = String(props.getProperty('ADMIN_ACCESS_TOKEN_HASH') || '').trim();
+
+  if (existingHash && !opts.forceReset) {
+    return {
+      provisioned: false,
+      alreadyConfigured: true,
+      username: String(props.getProperty('ADMIN_USERNAME') || 'admin'),
+      role: String(props.getProperty('ADMIN_ROLE') || 'SUPER_ADMIN')
+    };
+  }
+
+  var uname = String(username || 'admin').trim().toLowerCase();
+  if (!/^[a-z0-9_.-]{3,32}$/.test(uname)) {
+    throw SalesError_('VALIDATION_ERROR', 'Invalid admin username format.');
+  }
+  authValidatePasswordStrength_(password);
+
+  var salt = Utilities.getUuid().replace(/-/g, '');
+  var hash = saltedHash_(password, salt);
+
+  props.setProperties({
+    ADMIN_USERNAME: uname,
+    ADMIN_ROLE: String(opts.role || 'SUPER_ADMIN'),
+    ADMIN_TOKEN_SALT: salt,
+    ADMIN_ACCESS_TOKEN_HASH: hash,
+    ADMIN_PASSWORD_CHANGE_REQUIRED: opts.requirePasswordChange !== false ? 'true' : 'false',
+    ADMIN_WEB_AUTH_ENABLED: 'true',
+    ADMIN_SESSIONS_JSON: '{}'
+  });
+
+  dbLog_('INFO', 'Auth', 'ADMIN_PROVISIONED', uname, 'Administrator account provisioned');
+  return {
+    provisioned: true,
+    alreadyConfigured: false,
+    username: uname,
+    role: String(opts.role || 'SUPER_ADMIN'),
+    passwordChangeRequired: opts.requirePasswordChange !== false
+  };
+}
+
 /**
  * Verify administrator authorization on the server.
  * Supports:
@@ -323,9 +398,13 @@ function authorizeAdmin_(authContext) {
     }
   }
 
-  // 3. Direct token check (rate-limited)
+  // 3. Direct username/password or adminToken check (rate-limited)
+  var providedPassword = authContext && authContext.password ? String(authContext.password) : '';
+  var providedUsername = authContext && authContext.username ? String(authContext.username).trim().toLowerCase() : '';
   var providedToken = authContext && authContext.adminToken ? String(authContext.adminToken).trim() : '';
-  if (providedToken) {
+  var secretToCheck = providedPassword || providedToken;
+
+  if (secretToCheck) {
     var rl = authCheckRateLimit_();
     if (rl.blocked) {
       return {
@@ -334,9 +413,26 @@ function authorizeAdmin_(authContext) {
         message: 'Too many failed authentication attempts. Please wait and try again.'
       };
     }
-    if (authVerifyAdminSecret_(providedToken)) {
+
+    var expectedUsername = String(props.getProperty('ADMIN_USERNAME') || '').trim().toLowerCase();
+    if (providedPassword && expectedUsername && !constantTimeEquals_(providedUsername, expectedUsername)) {
+      authRecordFailure_();
+      dbLog_('WARN', 'Auth', 'ADMIN_AUTH_DENIED', '', 'Invalid administrator username');
+      return {
+        authorized: false,
+        code: 'FORBIDDEN',
+        message: 'Invalid username or password.'
+      };
+    }
+
+    if (authVerifyAdminSecret_(secretToCheck)) {
       authClearFailures_();
-      return { authorized: true, actor: activeEmail || 'admin-token' };
+      return {
+        authorized: true,
+        actor: activeEmail || expectedUsername || 'admin-token',
+        username: expectedUsername || 'admin',
+        role: String(props.getProperty('ADMIN_ROLE') || 'SUPER_ADMIN')
+      };
     }
     authRecordFailure_();
   }
@@ -389,10 +485,52 @@ function adminLogin(authContext) {
     return {
       authenticated: true,
       actor: auth.actor,
+      username: auth.username || String(props.getProperty('ADMIN_USERNAME') || 'admin'),
+      role: auth.role || String(props.getProperty('ADMIN_ROLE') || 'SUPER_ADMIN'),
+      passwordChangeRequired: String(props.getProperty('ADMIN_PASSWORD_CHANGE_REQUIRED') || 'false').toLowerCase() === 'true',
       sessionToken: rawSessionToken,
       expiresAt: new Date(expiresAt).toISOString()
     };
   }, 'Administrator authenticated');
+}
+
+/**
+ * Change administrator password and invalidate all active sessions.
+ * @param {Object} authContext
+ * @param {Object} payload
+ * @return {Object}
+ */
+function adminChangePassword(authContext, payload) {
+  return handleAdminRpc_(authContext, function (actor) {
+    var data = payload || {};
+    var currentPw = String(data.currentPassword || '');
+    var newPw = String(data.newPassword || '');
+
+    if (!currentPw || !authVerifyAdminSecret_(currentPw)) {
+      throw SalesError_('FORBIDDEN', 'Current password is incorrect.');
+    }
+    if (currentPw === newPw) {
+      throw SalesError_('VALIDATION_ERROR', 'New password must differ from current password.');
+    }
+    authValidatePasswordStrength_(newPw);
+
+    var newSalt = Utilities.getUuid().replace(/-/g, '');
+    var newHash = saltedHash_(newPw, newSalt);
+    var props = PropertiesService.getScriptProperties();
+
+    props.setProperties({
+      ADMIN_TOKEN_SALT: newSalt,
+      ADMIN_ACCESS_TOKEN_HASH: newHash,
+      ADMIN_PASSWORD_CHANGE_REQUIRED: 'false',
+      ADMIN_SESSIONS_JSON: '{}'
+    });
+
+    dbLog_('INFO', 'Auth', 'ADMIN_PASSWORD_CHANGED', actor, 'Password changed and all sessions invalidated');
+    return {
+      passwordChanged: true,
+      reauthRequired: true
+    };
+  }, 'Password changed successfully');
 }
 
 /**
@@ -640,6 +778,15 @@ function getPublicConfig() {
 
     return {
       appName: config.APP_NAME,
+      storeName: config.STORE_NAME,
+      storeDescription: config.STORE_DESCRIPTION,
+      storeLogoUrl: config.STORE_LOGO_URL,
+      storeContact: config.STORE_CONTACT,
+      storeAddress: config.STORE_ADDRESS,
+      storeOpenHours: config.STORE_OPEN_HOURS,
+      storeCloseHours: config.STORE_CLOSE_HOURS,
+      storeIsOpen: config.STORE_IS_OPEN === 'true',
+      currency: config.STORE_CURRENCY,
       environment: config.APP_ENV,
       timezone: config.TIMEZONE,
       orderExpirationMinutes: parseInt(config.ORDER_EXPIRATION_MINUTES, 10) || 30,
@@ -647,7 +794,7 @@ function getPublicConfig() {
       qrisImageUrl: qrisConfigured ? qrisUrl : '',
       merchantName: config.QRIS_MERCHANT_NAME,
       qrisInstructions: config.QRIS_INSTRUCTIONS,
-      checkoutEnabled: checkoutEnabled
+      checkoutEnabled: checkoutEnabled && config.STORE_IS_OPEN === 'true'
     };
   });
 }
@@ -852,6 +999,128 @@ function adminRemoveTelegramTrigger(auth) {
   return handleAdminRpc_(auth, function () {
     return telegramRemovePollingTrigger();
   }, 'Telegram polling trigger removed');
+}
+
+/* =====================================================
+ * STORE SETTINGS, PRODUCT IMAGES & DEMO MANAGEMENT
+ * ===================================================== */
+
+function adminGetStoreConfig(auth) {
+  return handleAdminRpc_(auth, function () {
+    var config = chickurollConfig_();
+    return {
+      storeName: config.STORE_NAME,
+      storeDescription: config.STORE_DESCRIPTION,
+      storeLogoUrl: config.STORE_LOGO_URL,
+      storeContact: config.STORE_CONTACT,
+      storeAddress: config.STORE_ADDRESS,
+      storeOpenHours: config.STORE_OPEN_HOURS,
+      storeCloseHours: config.STORE_CLOSE_HOURS,
+      storeIsOpen: config.STORE_IS_OPEN === 'true',
+      orderExpirationMinutes: parseInt(config.ORDER_EXPIRATION_MINUTES, 10) || 30,
+      lowStockThreshold: parseInt(config.LOW_STOCK_THRESHOLD, 10) || 5,
+      currency: config.STORE_CURRENCY,
+      timezone: config.TIMEZONE
+    };
+  });
+}
+
+function adminUpdateStoreConfig(auth, payload) {
+  return handleAdminRpc_(auth, function (actor) {
+    var data = payload || {};
+    var props = PropertiesService.getScriptProperties();
+    var updates = {};
+
+    if (data.storeName !== undefined) {
+      var sn = String(data.storeName || '').trim();
+      if (!sn || sn.length > 80) throw SalesError_('VALIDATION_ERROR', 'Invalid storeName.');
+      updates.STORE_NAME = sn;
+    }
+    if (data.storeDescription !== undefined) updates.STORE_DESCRIPTION = String(data.storeDescription || '').trim().slice(0, 300);
+    if (data.storeLogoUrl !== undefined) updates.STORE_LOGO_URL = salesValidateImageUrl_(data.storeLogoUrl);
+    if (data.storeContact !== undefined) updates.STORE_CONTACT = String(data.storeContact || '').trim().slice(0, 40);
+    if (data.storeAddress !== undefined) updates.STORE_ADDRESS = String(data.storeAddress || '').trim().slice(0, 200);
+    if (data.storeOpenHours !== undefined) updates.STORE_OPEN_HOURS = String(data.storeOpenHours || '').trim().slice(0, 20);
+    if (data.storeCloseHours !== undefined) updates.STORE_CLOSE_HOURS = String(data.storeCloseHours || '').trim().slice(0, 20);
+    if (data.storeIsOpen !== undefined) updates.STORE_IS_OPEN = Boolean(data.storeIsOpen) ? 'true' : 'false';
+    if (data.orderExpirationMinutes !== undefined) {
+      var exp = salesRequireInt_(Number(data.orderExpirationMinutes), 'orderExpirationMinutes', 5, 1440);
+      updates.ORDER_EXPIRATION_MINUTES = String(exp);
+    }
+    if (data.lowStockThreshold !== undefined) {
+      var lst = salesRequireInt_(Number(data.lowStockThreshold), 'lowStockThreshold', 0, 1000);
+      updates.LOW_STOCK_THRESHOLD = String(lst);
+    }
+
+    if (Object.keys(updates).length > 0) {
+      props.setProperties(updates);
+      dbLog_('INFO', 'Store', 'STORE_CONFIG_UPDATED', actor, 'Store settings updated');
+    }
+    return adminGetStoreConfig(auth).data;
+  }, 'Store settings updated');
+}
+
+function adminUploadProductImage(auth, payload) {
+  return handleAdminRpc_(auth, function (actor) {
+    var data = payload || {};
+    var mimeType = String(data.mimeType || '').trim().toLowerCase();
+    var base64Data = String(data.base64Data || '').trim();
+    if (mimeType !== 'image/png' && mimeType !== 'image/jpeg') {
+      throw SalesError_('VALIDATION_ERROR', 'Only PNG and JPEG images are allowed.');
+    }
+    if (!base64Data) {
+      throw SalesError_('VALIDATION_ERROR', 'Image data is required.');
+    }
+    var cleanB64 = base64Data.replace(/^data:image\/[a-z]+;base64,/i, '');
+    var bytes = Utilities.base64Decode(cleanB64);
+    if (bytes.length === 0 || bytes.length > QRIS_MAX_IMAGE_BYTES_) {
+      throw SalesError_('VALIDATION_ERROR', 'Product image must be between 1 byte and 2 MB.');
+    }
+    if (!validateImageSignature_(bytes, mimeType)) {
+      throw SalesError_('VALIDATION_ERROR', 'Invalid image file signature.');
+    }
+
+    var folders = DriveApp.getFoldersByName('CHICKUROLL_PRODUCT_ASSETS');
+    var folder = folders.hasNext() ? folders.next() : DriveApp.createFolder('CHICKUROLL_PRODUCT_ASSETS');
+    var ext = mimeType === 'image/png' ? 'png' : 'jpg';
+    var blob = Utilities.newBlob(bytes, mimeType, 'prod_' + Date.now() + '.' + ext);
+    var file = folder.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    var fileId = file.getId();
+    var imageUrl = 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w800';
+    dbLog_('INFO', 'Sales', 'PRODUCT_IMAGE_UPLOADED', fileId, 'Uploaded by ' + actor);
+    return { imageUrl: imageUrl, fileId: fileId };
+  }, 'Product image uploaded');
+}
+
+function adminGetDatabaseInventory(auth) {
+  return handleAdminRpc_(auth, function () {
+    return dbInspectInventory();
+  });
+}
+
+function adminPreviewDemoSeed(auth) {
+  return handleAdminRpc_(auth, function () {
+    return salesPreviewDemoSeed();
+  });
+}
+
+function adminSeedDemoData(auth) {
+  return handleAdminRpc_(auth, function (actor) {
+    return salesSeedDemoData(actor);
+  }, 'Demo data seeded');
+}
+
+function adminGetDemoCounts(auth) {
+  return handleAdminRpc_(auth, function () {
+    return salesGetDemoCounts();
+  });
+}
+
+function adminCleanupDemoData(auth, confirmToken) {
+  return handleAdminRpc_(auth, function (actor) {
+    return salesCleanupDemoData(confirmToken, actor);
+  }, 'Demo data cleaned up');
 }
 
 /* =====================================================
@@ -1061,7 +1330,10 @@ function runChickurollFinalVerification() {
   var preflight = runChickurollPreflight();
   var tgHealth = telegramGetHealth();
   var reconciliation = salesGetSystemReconciliation();
+  var inventory = dbInspectInventory();
+  var demoCounts = salesGetDemoCounts();
   var config = chickurollConfig_();
+  var props = PropertiesService.getScriptProperties();
 
   // Safe isolated TEST_ record write + cleanup
   var testProdId = 'TEST_' + dbGenerateId_('PRD');
@@ -1100,12 +1372,82 @@ function runChickurollFinalVerification() {
     timezone: config.TIMEZONE,
     preflight: preflight.status,
     databaseSchemaValid: preflight.databaseHealth.schemaValid,
+    databaseInventory: inventory,
+    demoCounts: demoCounts,
     telegramBotConnected: tgHealth.botConnected,
     telegramEnabled: tgHealth.telegramEnabled,
     qrisConfigured: Boolean(config.QRIS_IMAGE_URL),
+    storeConfigured: Boolean(config.STORE_NAME),
+    adminProvisioned: Boolean(props.getProperty('ADMIN_ACCESS_TOKEN_HASH')),
     adminWebAuthEnabled: config.ADMIN_WEB_AUTH_ENABLED === 'true',
     isolatedCrudTest: crudOk,
     reconciliation: reconciliation,
+    latency: Date.now() - start
+  };
+
+  console.log(JSON.stringify(report, null, 2));
+  return report;
+}
+
+/**
+ * Consolidated owner-run M6-R2 setup procedure for Apps Script Editor.
+ * Coordinates DB init, schema check, inventory audit, optional admin provisioning
+ * (via options.adminPassword or ADMIN_BOOTSTRAP_PASSWORD), and optional demo seeding.
+ * Never exposes credentials or activates Telegram/real payments automatically.
+ * @param {Object=} options
+ * @return {Object}
+ */
+function runChickurollM6R2Setup(options) {
+  var opts = options || {};
+  var start = Date.now();
+  chickurollHeader_('CHICKUROLL M6-R2 CONSOLIDATED SETUP');
+
+  var dbInit = initializeDatabase();
+  var schema = validateDatabaseSchema();
+  var inventoryBefore = dbInspectInventory();
+  var props = PropertiesService.getScriptProperties();
+
+  // Owner-controlled account provisioning (reads options.adminPassword or clears ADMIN_BOOTSTRAP_PASSWORD)
+  var bootstrapPw = opts.adminPassword || props.getProperty('ADMIN_BOOTSTRAP_PASSWORD') || '';
+  var adminStatus;
+  if (bootstrapPw) {
+    if (props.getProperty('ADMIN_BOOTSTRAP_PASSWORD')) {
+      props.deleteProperty('ADMIN_BOOTSTRAP_PASSWORD');
+    }
+    adminStatus = provisionAdminAccount_(opts.adminUsername || 'admin', bootstrapPw, {
+      requirePasswordChange: opts.requirePasswordChange !== false,
+      forceReset: Boolean(opts.forceReset)
+    });
+  } else {
+    adminStatus = {
+      provisioned: Boolean(props.getProperty('ADMIN_ACCESS_TOKEN_HASH')),
+      username: String(props.getProperty('ADMIN_USERNAME') || ''),
+      note: props.getProperty('ADMIN_ACCESS_TOKEN_HASH')
+        ? 'Already configured'
+        : 'Set ADMIN_BOOTSTRAP_PASSWORD in Script Properties and re-run to provision.'
+    };
+  }
+
+  var demoPreview = salesPreviewDemoSeed();
+  var demoSeedResult = null;
+  if (opts.seedDemo === true) {
+    demoSeedResult = salesSeedDemoData('owner-setup');
+  }
+
+  var health = getDatabaseHealth();
+  var reconciliation = salesGetSystemReconciliation();
+  var inventoryAfter = dbInspectInventory();
+
+  var report = {
+    success: Boolean(dbInit.success && schema.valid && health.timezoneOk && reconciliation.healthy),
+    dbInit: dbInit,
+    schemaValid: schema.valid,
+    adminStatus: adminStatus,
+    demoPreview: demoPreview,
+    demoSeedResult: demoSeedResult,
+    reconciliation: reconciliation,
+    inventoryBefore: inventoryBefore.worksheets,
+    inventoryAfter: inventoryAfter.worksheets,
     latency: Date.now() - start
   };
 
